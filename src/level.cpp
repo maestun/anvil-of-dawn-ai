@@ -1,4 +1,6 @@
 #include "level.h"
+#include "rpg_tables.h"
+#include <cstdlib>
 #include <cstring>
 
 static uint16_t u16le(const uint8_t* p) {
@@ -57,18 +59,71 @@ void DungeonLevel::moveThing(int idx, int nx, int ny) {
     linkThing(idx, nx, ny);
 }
 
+bool DungeonLevel::isWalkableProp(uint32_t resId) {
+    // Exact ANVIL.EXE 0x205fc..0x20649 + 0x206d2..0x20825 walkable TYPE_PROP table (resId - 0x8003006d)
+    if (resFileNum(resId) != 3) return false;
+    int idx = static_cast<int>(resIndex(resId)) - 0x6D;
+    if (idx >= 0x09 && idx <= 0x0F) return true; // includes warp portal 0x7A (0x0D)
+    if (idx == 0x26 || idx == 0x27) return true;
+    if (idx == 0x2C) return true;                // warp portal 0x99
+    if (idx == 0x35 || idx == 0x36) return true;
+    if (idx == 0x38 || idx == 0x39) return true;
+    if (idx == 0x40 || idx == 0x41) return true;
+    if (idx == 0x4C) return true;
+    if (idx == 0x53) return true;                // warp portal 0xC0
+    return false;
+}
+
 bool DungeonLevel::isWalkable(int x, int y) const {
     uint8_t c = cell(x, y);
     if (c != 0xFF && c != 0x02) return false;
-    // Check for closed doors or live monsters blocking the tile
+    // Exact ANVIL.EXE 0x2064c..0x2096b collision checks
     uint16_t cur = headAt(x, y);
     while (cur != 0xFFFF && cur < MAX_THINGS) {
         const auto& t = things[cur];
-        if (t.type == Thing::TYPE_DOOR && t.state == 0) return false;
-        if (t.type == Thing::TYPE_MONSTER && t.state == 0) return false;
+        // Note: TYPE_DOOR (case 12) with w1/w2 set is a walkable staircase/portal;
+        // TYPE_ARCH (case 19/20) is a blocking double door until opened (state != 0).
+        if (t.type == Thing::TYPE_DOOR && t.w1 == 0 && t.w2 == 0 && t.state == 0) return false;
+        if (t.type == Thing::TYPE_ARCH && t.state == 0) return false;
+        // Exact ANVIL.EXE 0x208ee..0x208fb: TYPE_SECRET_W1 (0x17) blocks when (flags & 0x01) == 0, walkable when (flags & 0x01) != 0!
+        if (t.type == Thing::TYPE_SECRET_W1 && !(t.flags & 0x01)) return false;
+        // Magical forcefield / special barrier (TYPE_SPECIAL 0x1F) blocks when active (flags & 0x01)
+        if (t.type == Thing::TYPE_SPECIAL && (t.flags & 0x01)) return false;
+        // Dead/dying monsters (TYPE_CORPSE, state != 0, or solid bit 0x02 cleared) NEVER block movement
+        if (t.type == Thing::TYPE_MONSTER && t.state == 0 && (t.flags & 0x02)) return false;
+        if (t.type == Thing::TYPE_NPC && (t.flags & 0x02)) return false;
+        if (t.type == Thing::TYPE_PROP && (t.flags & 0x02) && !isWalkableProp(t.resId)) return false;
+        if (t.type == Thing::TYPE_CONTAINER) return false;
         cur = t.next;
     }
     return true;
+}
+
+int DungeonLevel::calcCellWeight(int x, int y, int playerX, int playerY) const {
+    int total = 0;
+    if ((x & 63) == (playerX & 63) && (y & 63) == (playerY & 63)) {
+        total += 100;
+    }
+    uint16_t cur = headAt(x, y);
+    while (cur != 0xFFFF && cur < MAX_THINGS) {
+        const auto& t = things[cur];
+        if (t.type == Thing::TYPE_ITEM) total += std::max<int>(1, t.weight);
+        else if (t.type == Thing::TYPE_MONSTER && t.state == 0) total += 100;
+        else if (t.type == Thing::TYPE_TRAP || t.type == Thing::TYPE_CONTAINER) total += 100;
+        cur = t.next;
+    }
+    return total;
+}
+
+int DungeonLevel::findBlockByHome(int homeX, int homeY) const {
+    uint16_t packed = static_cast<uint16_t>(((homeX & 0xFF) << 8) | (homeY & 0xFF));
+    for (int i = 0; i < MAX_THINGS; ++i) {
+        const auto& t = things[i];
+        if ((t.type == Thing::TYPE_TRAP || t.type == 0x0C || t.type == 0x0D) && t.param == packed) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 bool DungeonLevel::load(const Vfs& vfs, int lid) {
@@ -148,9 +203,13 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
                 m.thingIdx = static_cast<uint16_t>(tidx);
                 m.monsterType = param;
                 m.isNpc = false;
-                m.maxHp = 25 + (param % 15) * 5;
+                // Exact ANVIL.EXE 0x1dcf3..0x1dd35: monster table at 0x657fc (hpBonus + hpDice6*d6, atkDmg)
+                const auto& ms = RpgTables::MONSTER_STATS[param < 50 ? param : 0];
+                int rolledHp = ms.hpBonus;
+                for (int d = 0; d < ms.hpDice6; ++d) rolledHp += 1 + (std::rand() % 6);
+                m.maxHp = std::max(1, rolledHp);
                 m.hp = m.maxHp;
-                m.attackDmg = 4 + (param % 8);
+                m.attackDmg = std::max<int>(1, ms.atkDmg);
                 t.param = static_cast<uint16_t>(monsters.size());
                 lastMonsterIdx = static_cast<int>(monsters.size());
                 lastMonsterX = x; lastMonsterY = y;
@@ -260,13 +319,24 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
                 t.type = Thing::TYPE_SPECIAL;
                 t.resId = makeResId(5, 0x008F);
                 break;
-            case 19: case 20:
+            case 19: case 20: {
                 t.type = Thing::TYPE_ARCH;
                 t.resId = baseRes + 4;
+                t.state = (flags & 0x02) ? 0 : 1; // closed double doors when visible flag bit 1 is set
+                // Determine passage orientation for ANVIL.EXE 0x200be..0x20108 front (0..4) vs side (5..9) frames:
+                // 0 = N/S passage (walls on W/E), 1 = E/W passage (walls on N/S).
+                bool wallNS = (cell(x, (y - 1) & 63) <= 1) || (cell(x, (y + 1) & 63) <= 1);
+                bool wallEW = (cell((x - 1) & 63, y) <= 1) || (cell((x + 1) & 63, y) <= 1);
+                t.aux = (wallNS && !wallEW) ? 1 : 0;
                 break;
+            }
             case 21:
                 t.type = Thing::TYPE_PLATE;
                 t.resId = makeResId(1, static_cast<uint16_t>(0x0024 + tilesetId));
+                // Exact LEVELS.DAT layout: w1 = pressTriggerId, w2 = releaseTriggerId, w3 = weight threshold
+                t.param = static_cast<uint16_t>(((w1 & 0xFFu) << 8) | (w2 & 0xFFu));
+                t.aux = static_cast<int8_t>(std::min<uint16_t>(w3, 127));
+                t.frame = 0; // UP
                 break;
             case 22:
                 t.type = Thing::TYPE_SECRET_W2;
@@ -284,10 +354,15 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
             case 25:
                 t.type = Thing::TYPE_SWITCH;
                 t.resId = baseRes + w3;
+                // Exact LEVELS.DAT & ANVIL.EXE 0x21b39 layout: w1 = onTriggerId (high byte), w2 = offTriggerId (low byte)
+                t.param = static_cast<uint16_t>(((w1 & 0xFFu) << 8) | (w2 & 0xFFu));
+                t.state = 0;  // OFF
                 break;
             case 26:
                 t.type = Thing::TYPE_KEYHOLE;
                 t.resId = baseRes + w3;
+                t.param = w1; // required key itemId
+                t.aux = static_cast<int8_t>(w2 & 0xFF); // triggerId
                 break;
             default:
                 t.type = Thing::TYPE_FREE;

@@ -104,7 +104,11 @@ void DfaPlayer::runActFrame(int frameIdx) {
                 bool loop = (c.param >= 1000);
                 uint16_t idx = static_cast<uint16_t>((c.param % 1000) + 284);
                 if (const auto* pcm = res_->get(9, idx)) {
-                    audio_->playPcm(pcm->data(), pcm->size(), loop, 1.0f);
+                    if (loop) {
+                        audio_->toggleLoopPcm(idx, pcm->data(), pcm->size(), 1.0f);
+                    } else {
+                        audio_->playPcm(pcm->data(), pcm->size(), false, 1.0f, idx);
+                    }
                 }
             }
         } else if (c.cmd == -51) { // Music (RES.008)
@@ -125,7 +129,7 @@ void DfaPlayer::runActFrame(int frameIdx) {
                 if (audio_ && res_) {
                     uint16_t sIdx = static_cast<uint16_t>(c.param + 161);
                     if (const auto* pcm = res_->get(7, sIdx)) {
-                        audio_->playPcm(pcm->data(), pcm->size(), false, 1.0f);
+                        audio_->playSpeech(pcm->data(), pcm->size(), 1.0f);
                     }
                 }
                 if (res_) {
@@ -213,7 +217,6 @@ bool DfaPlayer::stepFrame(Video& video) {
     }
 
     ++curFrame_;
-    if (curFrame_ >= numFrames_) finished_ = true;
     return true;
 }
 
@@ -232,7 +235,10 @@ void DfaPlayer::render(Video& video, const D3GR* subtitleFont) const {
         int y = 133;
         for (const auto& line : subtitleLines_) {
             int tw = video.measureText(*subtitleFont, line);
-            video.drawText(*subtitleFont, (Video::SCREEN_W - tw) / 2, y, line, 7);
+            int tx = (Video::SCREEN_W - tw) / 2;
+            // Subtle dark drop shadow (shade 0) for legibility over any DFA palette
+            video.drawText(*subtitleFont, tx + 1, y + 1, line, 0);
+            video.drawText(*subtitleFont, tx, y, line, 7);
             y += 13;
         }
     }

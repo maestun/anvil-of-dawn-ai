@@ -12,6 +12,7 @@ struct Thing {
     static constexpr uint8_t TYPE_MONSTER    = 0x02;
     static constexpr uint8_t TYPE_NPC        = 0x03;
     static constexpr uint8_t TYPE_PROP       = 0x05;
+    static constexpr uint8_t TYPE_CORPSE     = 0x06; // Exact ANVIL.EXE 0x1bf8c: dead monster corpse (never blocks!)
     static constexpr uint8_t TYPE_ARCH       = 0x07;
     static constexpr uint8_t TYPE_TRAP       = 0x08;
     static constexpr uint8_t TYPE_CONTAINER  = 0x09;
@@ -57,8 +58,16 @@ struct MonsterInstance {
     int maxHp = 30;
     int attackDmg = 6;
     int animFrame = 0;
+    uint8_t animState = 3; // Exact ANVIL.EXE AnimScript states: 0=attack, 1=death, 2=hurt, 3=idle, 4=walk, 5=ranged
+    int animStep = 0;
+    uint32_t animTimerMs = 0;
+    bool wasAdjacent = false;
     uint32_t lastMoveMs = 0;
     uint32_t lastAttackMs = 0;
+    uint32_t frozenMs = 0; // Shackles of Ice hold duration (ANVIL.EXE spell 12)
+    uint32_t overlayResId = 0; // Exact ANVIL.EXE [ebx + 0x00] secondary overlay D3GR (NPC talking mouth / cloak)
+    uint8_t overlayFrame = 0;  // Exact ANVIL.EXE [ebx + 0x21] overlay frame (0 = none)
+    uint16_t animPos = 0;      // Exact ANVIL.EXE [ebx + 0x24] byte offset in NPC AnimScript bytecode
     std::vector<uint16_t> lootItems;
 };
 
@@ -103,6 +112,9 @@ public:
     }
 
     bool isWalkable(int x, int y) const;
+    static bool isWalkableProp(uint32_t resId);
+    int calcCellWeight(int x, int y, int playerX, int playerY) const;
+    int findBlockByHome(int homeX, int homeY) const;
     int allocThing();
     void linkThing(int idx, int x, int y);
     void unlinkThing(int idx);
