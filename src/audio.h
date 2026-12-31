@@ -32,10 +32,10 @@ public:
     void playHmp(const uint8_t* data, size_t len, bool loop = true);
     void stopMusic();
 
-    void setSfxVolume(float v) { sfxVol_ = v; }
-    void setMusicVolume(float v) { musicVol_ = v; }
-    void setMuted(bool m) { muted_ = m; }
-    bool isMuted() const { return muted_; }
+    void setSfxVolume(float v);
+    void setMusicVolume(float v);
+    void setMuted(bool m);
+    bool isMuted() const { return _muted; }
 
 private:
     struct PcmVoice {
@@ -87,25 +87,26 @@ private:
     void mix(int16_t* out, int frames);
     void stepMusic(int frames);
     void handleMidiEvent(const MidiEvent& ev);
+    void applyNativeMidiVolume();
     bool parseHmp(const uint8_t* data, size_t len, std::vector<MidiEvent>& outEvents, uint32_t& outDiv, uint32_t& outBpm);
 
-    bool initialized_ = false;
-    bool useNativeMidi_ = false;
-    mutable std::mutex mtx_;
+    bool _initialized = false;
+    bool _useNativeMidi = false;
+    mutable std::mutex _mtx;
 
-    PcmVoice voices_[MAX_VOICES];
-    SynthNote notes_[MAX_SYNTH_NOTES];
-    MidiChannel channels_[16];
+    PcmVoice _voices[MAX_VOICES];
+    SynthNote _notes[MAX_SYNTH_NOTES];
+    MidiChannel _channels[16];
 
-    std::vector<MidiEvent> musicEvents_;
-    size_t musicIdx_ = 0;
-    uint32_t musicDivision_ = 120;
-    double musicTick_ = 0.0;
-    double ticksPerSample_ = 240.0 / OUTPUT_RATE;
-    bool musicPlaying_ = false;
-    bool musicLoop_ = true;
+    std::vector<MidiEvent> _musicEvents;
+    size_t _musicIdx = 0;
+    uint32_t _musicDivision = 120;
+    double _musicTick = 0.0;
+    double _ticksPerSample = 240.0 / OUTPUT_RATE;
+    bool _musicPlaying = false;
+    bool _musicLoop = true;
 
-    float sfxVol_ = 0.85f;
-    float musicVol_ = 0.45f;
-    bool muted_ = false;
+    float _sfxVol = 0.85f;
+    float _musicVol = 0.45f;
+    bool _muted = false;
 };

@@ -20,5 +20,5 @@ public:
     static std::string utf8ToCp437(const std::string& utf8);
 
 private:
-    std::unordered_map<std::string, std::string> strings_;
+    std::unordered_map<std::string, std::string> _strings;
 };

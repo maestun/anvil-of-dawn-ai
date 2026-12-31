@@ -61,11 +61,11 @@ private:
     bool isDoorCellClear(int x, int y) const;
     void checkPlayerCellEffects(int x, int y);
 
-    DungeonLevel* level_ = nullptr;
-    ResourceManager* res_ = nullptr;
-    AnvilDat* anvilDat_ = nullptr;
-    ScriptHost* host_ = nullptr;
-    bool spokenFlags_[33] = {};
+    DungeonLevel* _level = nullptr;
+    ResourceManager* _res = nullptr;
+    AnvilDat* _anvilDat = nullptr;
+    ScriptHost* _host = nullptr;
+    bool _spokenFlags[33] = {};
 };
 
 // Encounter / Dialogue Bytecode VM (ANVIL.EXE 0x35b00..0x37b62, opcodes 0x00..0x17)
@@ -77,8 +77,8 @@ public:
     bool selectTopic(int visibleRow);
     void endEncounter();
 
-    bool isActive() const { return active_; }
-    int encounterId() const { return encId_; }
+    bool isActive() const { return _active; }
+    int encounterId() const { return _encId; }
 
     struct VisibleTopic {
         int slot;       // 0..15 in EncounterRecord::topics
@@ -93,15 +93,15 @@ private:
     void showDialogue(uint32_t baseTextResId, int offset);
     int32_t resolveVal(int16_t v) const;
 
-    AnvilDat* anvilDat_ = nullptr;
-    ResourceManager* res_ = nullptr;
-    LevelTriggerVM* triggerVm_ = nullptr;
-    ScriptHost* host_ = nullptr;
+    AnvilDat* _anvilDat = nullptr;
+    ResourceManager* _res = nullptr;
+    LevelTriggerVM* _triggerVm = nullptr;
+    ScriptHost* _host = nullptr;
 
-    bool active_ = false;
-    int encId_ = -1;
-    uint32_t baseTextResId0_ = 0;
-    EncounterRecord curEnc_{};
+    bool _active = false;
+    int _encId = -1;
+    uint32_t _baseTextResId0 = 0;
+    EncounterRecord _curEnc{};
 };
 
 // Monster / Effect Animation Script Parser (RES.000[2..121], exact ANVIL.EXE 0x1d943..0x1da0b)

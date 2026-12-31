@@ -40,7 +40,7 @@ private:
         std::vector<uint32_t> offsets; // size = count + 1 (or count for RES.000)
     };
 
-    const Vfs* vfs_ = nullptr;
-    Archive archives_[MAX_RES_FILES];
-    std::unordered_map<uint32_t, std::vector<uint8_t>> cache_;
+    const Vfs* _vfs = nullptr;
+    Archive _archives[MAX_RES_FILES];
+    std::unordered_map<uint32_t, std::vector<uint8_t>> _cache;
 };

@@ -1,7 +1,6 @@
 #include "loc.h"
+#include "sys/sys.h"
 #include <cstdio>
-#include <fstream>
-#include <sstream>
 
 std::string Loc::utf8ToCp437(const std::string& s) {
     std::string out;
@@ -70,11 +69,14 @@ static bool parseJsonString(const std::string& src, size_t& pos, std::string& ou
 }
 
 bool Loc::loadFile(const std::string& path) {
-    std::ifstream ifs(path);
-    if (!ifs.is_open()) return false;
-    std::ostringstream ss;
-    ss << ifs.rdbuf();
-    std::string src = ss.str();
+    uint64_t sz = 0;
+    if (!sysFileSize(path.c_str(), sz) || sz == 0) return false;
+    SysFile* f = sysFileOpen(path.c_str(), SysFileMode::Read);
+    if (!f) return false;
+    std::string src(static_cast<size_t>(sz), '\0');
+    size_t got = sysFileRead(f, &src[0], static_cast<size_t>(sz));
+    sysFileClose(f);
+    src.resize(got);
 
     size_t pos = 0;
     auto skipWs = [&]() {
@@ -93,13 +95,13 @@ bool Loc::loadFile(const std::string& path) {
         ++pos;
         skipWs();
         if (!parseJsonString(src, pos, val)) break;
-        strings_[key] = utf8ToCp437(val);
+        _strings[key] = utf8ToCp437(val);
     }
     return true;
 }
 
 void Loc::init(const std::string& dataDir, const std::string& lang) {
-    strings_.clear();
+    _strings.clear();
     // 1. Base English locale
     loadFile("locale/en.json");
     // 2. Explicit language override (--lang fr)
@@ -111,8 +113,8 @@ void Loc::init(const std::string& dataDir, const std::string& lang) {
 }
 
 std::string Loc::tr(const std::string& key, const std::string& fallback) const {
-    auto it = strings_.find(key);
-    if (it != strings_.end()) return it->second;
+    auto it = _strings.find(key);
+    if (it != _strings.end()) return it->second;
     return fallback.empty() ? key : fallback;
 }
 

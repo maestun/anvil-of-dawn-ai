@@ -1,47 +1,37 @@
 #include "dfa.h"
+#include "binary_io.h"
 #include <algorithm>
 #include <cstring>
 
-static uint16_t u16le(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-static int16_t s16le(const uint8_t* p) {
-    return static_cast<int16_t>(u16le(p));
-}
-
-static uint32_t u32le(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
+using binio::u16le;
+using binio::s16le;
+using binio::u32le;
 
 bool DfaPlayer::open(const Vfs& vfs, ResourceManager* res, Audio* audio, const std::string& filename) {
     close();
-    res_ = res;
-    audio_ = audio;
+    _res = res;
+    _audio = audio;
 
-    if (!vfs.readFile(filename, data_) || data_.size() < 0x80) return false;
-    if (std::memcmp(data_.data(), "DFIA", 4) != 0) return false;
+    if (!vfs.readFile(filename, _data) || _data.size() < 0x80) return false;
+    if (std::memcmp(_data.data(), "DFIA", 4) != 0) return false;
 
-    numFrames_  = u16le(data_.data() + 0x06);
-    width_      = u16le(data_.data() + 0x08);
-    height_     = u16le(data_.data() + 0x0A);
-    delayMs_    = u32le(data_.data() + 0x0C);
-    loopOffset_ = u32le(data_.data() + 0x10);
+    _numFrames  = u16le(_data.data() + 0x06);
+    _width      = u16le(_data.data() + 0x08);
+    _height     = u16le(_data.data() + 0x0A);
+    _delayMs    = u32le(_data.data() + 0x0C);
+    _loopOffset = u32le(_data.data() + 0x10);
 
     // Original player sets 10 fps (100 ms/frame) if delay is 0 or default
-    if (delayMs_ == 0 || delayMs_ > 1000) delayMs_ = 100;
-    if (width_ == 0) width_ = 320;
-    if (height_ == 0) height_ = 200;
+    if (_delayMs == 0 || _delayMs > 1000) _delayMs = 100;
+    if (_width == 0) _width = 320;
+    if (_height == 0) _height = 200;
 
-    fb_.assign(static_cast<size_t>(width_) * height_ + 4, 0);
-    pos_ = 0x80;
-    curFrame_ = 0;
-    palDirty_ = false;
-    finished_ = (numFrames_ == 0);
-    open_ = true;
+    _fb.assign(static_cast<size_t>(_width) * _height + 4, 0);
+    _pos = 0x80;
+    _curFrame = 0;
+    _palDirty = false;
+    _finished = (_numFrames == 0);
+    _open = true;
 
     // Try to load companion .ACT file
     std::string actName = filename;
@@ -57,18 +47,18 @@ bool DfaPlayer::open(const Vfs& vfs, ResourceManager* res, Audio* audio, const s
 }
 
 void DfaPlayer::close() {
-    open_ = false;
-    finished_ = true;
-    data_.clear();
-    fb_.clear();
-    actFrames_.clear();
-    subtitleLines_.clear();
-    pos_ = 0;
-    curFrame_ = 0;
+    _open = false;
+    _finished = true;
+    _data.clear();
+    _fb.clear();
+    _actFrames.clear();
+    _subtitleLines.clear();
+    _pos = 0;
+    _curFrame = 0;
 }
 
 void DfaPlayer::parseAct(const std::vector<uint8_t>& actData) {
-    actFrames_.clear();
+    _actFrames.clear();
     size_t nWords = actData.size() / 2;
     size_t idx = 0;
     auto nextWord = [&]() -> int16_t {
@@ -92,57 +82,57 @@ void DfaPlayer::parseAct(const std::vector<uint8_t>& actData) {
             int16_t param = nextWord();
             cmds.push_back(ActCmd{cmd, param});
         }
-        actFrames_.push_back(std::move(cmds));
+        _actFrames.push_back(std::move(cmds));
     }
 }
 
 void DfaPlayer::runActFrame(int frameIdx) {
-    if (frameIdx < 0 || static_cast<size_t>(frameIdx) >= actFrames_.size()) return;
-    for (const auto& c : actFrames_[frameIdx]) {
+    if (frameIdx < 0 || static_cast<size_t>(frameIdx) >= _actFrames.size()) return;
+    for (const auto& c : _actFrames[frameIdx]) {
         if (c.cmd == -52) { // SFX (RES.009 entry param + 284)
-            if (audio_ && res_) {
+            if (_audio && _res) {
                 bool loop = (c.param >= 1000);
                 uint16_t idx = static_cast<uint16_t>((c.param % 1000) + 284);
-                if (const auto* pcm = res_->get(9, idx)) {
+                if (const auto* pcm = _res->get(9, idx)) {
                     if (loop) {
-                        audio_->toggleLoopPcm(idx, pcm->data(), pcm->size(), 1.0f);
+                        _audio->toggleLoopPcm(idx, pcm->data(), pcm->size(), 1.0f);
                     } else {
-                        audio_->playPcm(pcm->data(), pcm->size(), false, 1.0f, idx);
+                        _audio->playPcm(pcm->data(), pcm->size(), false, 1.0f, idx);
                     }
                 }
             }
         } else if (c.cmd == -51) { // Music (RES.008)
-            if (audio_) {
+            if (_audio) {
                 if (c.param == -3 || c.param == -4) {
-                    audio_->stopMusic();
-                } else if (c.param >= 0 && res_) {
+                    _audio->stopMusic();
+                } else if (c.param >= 0 && _res) {
                     uint16_t idx = static_cast<uint16_t>(c.param + 34); // GM arrangement
-                    const auto* hmp = res_->get(8, idx);
-                    if (!hmp) hmp = res_->get(8, static_cast<uint16_t>(c.param));
-                    if (hmp) audio_->playHmp(hmp->data(), hmp->size(), true);
+                    const auto* hmp = _res->get(8, idx);
+                    if (!hmp) hmp = _res->get(8, static_cast<uint16_t>(c.param));
+                    if (hmp) _audio->playHmp(hmp->data(), hmp->size(), true);
                 }
             }
         } else if (c.cmd == -50) { // Speech + Subtitle
             if (c.param == -2) {
-                subtitleLines_.clear();
+                _subtitleLines.clear();
             } else if (c.param >= 0) {
-                if (audio_ && res_) {
+                if (_audio && _res) {
                     uint16_t sIdx = static_cast<uint16_t>(c.param + 161);
-                    if (const auto* pcm = res_->get(7, sIdx)) {
-                        audio_->playSpeech(pcm->data(), pcm->size(), 1.0f);
+                    if (const auto* pcm = _res->get(7, sIdx)) {
+                        _audio->playSpeech(pcm->data(), pcm->size(), 1.0f);
                     }
                 }
-                if (res_) {
-                    std::string s = res_->getString(static_cast<uint16_t>(c.param + 121));
-                    subtitleLines_.clear();
+                if (_res) {
+                    std::string s = _res->getString(static_cast<uint16_t>(c.param + 121));
+                    _subtitleLines.clear();
                     size_t start = 0;
-                    while (start < s.size() && subtitleLines_.size() < 5) {
+                    while (start < s.size() && _subtitleLines.size() < 5) {
                         size_t at = s.find('@', start);
                         if (at == std::string::npos) {
-                            subtitleLines_.push_back(s.substr(start));
+                            _subtitleLines.push_back(s.substr(start));
                             break;
                         }
-                        subtitleLines_.push_back(s.substr(start, at - start));
+                        _subtitleLines.push_back(s.substr(start, at - start));
                         start = at + 1;
                     }
                 }
@@ -152,27 +142,27 @@ void DfaPlayer::runActFrame(int frameIdx) {
 }
 
 bool DfaPlayer::stepFrame(Video& video) {
-    if (!open_ || finished_) return false;
-    if (curFrame_ >= numFrames_ || pos_ + 12 > data_.size()) {
-        finished_ = true;
+    if (!_open || _finished) return false;
+    if (_curFrame >= _numFrames || _pos + 12 > _data.size()) {
+        _finished = true;
         return false;
     }
 
-    runActFrame(curFrame_);
+    runActFrame(_curFrame);
 
-    size_t fbSize = static_cast<size_t>(width_) * height_;
+    size_t fbSize = static_cast<size_t>(_width) * _height;
 
-    while (pos_ + 12 <= data_.size()) {
-        uint32_t dataSize  = u32le(data_.data() + pos_ + 4);
-        uint16_t chunkType = u16le(data_.data() + pos_ + 8);
-        pos_ += 12;
+    while (_pos + 12 <= _data.size()) {
+        uint32_t dataSize  = u32le(_data.data() + _pos + 4);
+        uint16_t chunkType = u16le(_data.data() + _pos + 8);
+        _pos += 12;
 
-        if (pos_ + dataSize > data_.size()) {
-            finished_ = true;
+        if (_pos + dataSize > _data.size()) {
+            _finished = true;
             return false;
         }
-        const uint8_t* src = data_.data() + pos_;
-        pos_ += dataSize;
+        const uint8_t* src = _data.data() + _pos;
+        _pos += dataSize;
 
         if (chunkType == 0) {
             break; // End of frame
@@ -181,59 +171,59 @@ bool DfaPlayer::stepFrame(Video& video) {
         switch (chunkType) {
             case 1: // 256-color 6-bit VGA palette
                 if (dataSize >= 768) {
-                    std::memcpy(pendingPal_, src, 768);
-                    palDirty_ = true;
+                    std::memcpy(_pendingPal, src, 768);
+                    _palDirty = true;
                 }
                 break;
             case 2: // Raw frame
-                std::memcpy(fb_.data(), src, std::min<size_t>(dataSize, fbSize));
+                std::memcpy(_fb.data(), src, std::min<size_t>(dataSize, fbSize));
                 break;
             case 3:
-                decodeChunk3(src, dataSize, fb_.data(), fb_.size());
+                decodeChunk3(src, dataSize, _fb.data(), _fb.size());
                 break;
             case 4:
-                decodeChunk4(src, dataSize, fb_.data(), fbSize, width_);
+                decodeChunk4(src, dataSize, _fb.data(), fbSize, _width);
                 break;
             case 5:
-                decodeChunk5(src, dataSize, fb_.data(), fbSize, width_);
+                decodeChunk5(src, dataSize, _fb.data(), fbSize, _width);
                 break;
             case 6:
-                decodeChunk6(src, dataSize, fb_.data(), fbSize);
+                decodeChunk6(src, dataSize, _fb.data(), fbSize);
                 break;
             case 7:
-                decodeChunk7(src, dataSize, fb_.data(), fb_.size());
+                decodeChunk7(src, dataSize, _fb.data(), _fb.size());
                 break;
             case 8: // Solid fill
-                if (dataSize >= 1) std::memset(fb_.data(), src[0], fbSize);
+                if (dataSize >= 1) std::memset(_fb.data(), src[0], fbSize);
                 break;
             default:
                 break;
         }
     }
 
-    if (palDirty_) {
-        video.setPalette(pendingPal_, 0, 256);
-        palDirty_ = false;
+    if (_palDirty) {
+        video.setPalette(_pendingPal, 0, 256);
+        _palDirty = false;
     }
 
-    ++curFrame_;
+    ++_curFrame;
     return true;
 }
 
 void DfaPlayer::render(Video& video, const D3GR* subtitleFont) const {
-    if (!open_) return;
-    int copyW = std::min<int>(width_, Video::SCREEN_W);
-    int copyH = std::min<int>(height_, Video::SCREEN_H);
+    if (!_open) return;
+    int copyW = std::min<int>(_width, Video::SCREEN_W);
+    int copyH = std::min<int>(_height, Video::SCREEN_H);
     int offX = (Video::SCREEN_W - copyW) / 2;
     int offY = (Video::SCREEN_H - copyH) / 2;
     uint8_t* dst = video.fb();
     for (int y = 0; y < copyH; ++y) {
-        std::memcpy(dst + (offY + y) * Video::SCREEN_W + offX, fb_.data() + y * width_, copyW);
+        std::memcpy(dst + (offY + y) * Video::SCREEN_W + offX, _fb.data() + y * _width, copyW);
     }
 
-    if (subtitleFont && !subtitleLines_.empty()) {
+    if (subtitleFont && !_subtitleLines.empty()) {
         int y = 133;
-        for (const auto& line : subtitleLines_) {
+        for (const auto& line : _subtitleLines) {
             int tw = video.measureText(*subtitleFont, line);
             int tx = (Video::SCREEN_W - tw) / 2;
             // Subtle dark drop shadow (shade 0) for legibility over any DFA palette

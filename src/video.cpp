@@ -11,48 +11,48 @@ bool Video::init(const std::string& title, int scale) {
     if (!sysVideoInit(title.c_str(), SCREEN_W, SCREEN_H, 240, scale)) {
         return false;
     }
-    initialized_ = true;
+    _initialized = true;
 
     // Initialize identity shade table 7
-    for (int i = 0; i < 256; ++i) shade_[7][i] = static_cast<uint8_t>(i);
+    for (int i = 0; i < 256; ++i) _shade[7][i] = static_cast<uint8_t>(i);
     clear(0);
     return true;
 }
 
 void Video::shutdown() {
-    if (initialized_) {
+    if (_initialized) {
         sysVideoShutdown();
-        initialized_ = false;
+        _initialized = false;
     }
 }
 
 void Video::clear(uint8_t color) {
-    std::memset(fb_, color, sizeof(fb_));
+    std::memset(_fb, color, sizeof(_fb));
     clearRgbOverlay();
 }
 
 void Video::clearRgbOverlay() {
-    if (hasRgbOverlay_) {
-        std::memset(rgbOverlay_, 0, sizeof(rgbOverlay_));
-        hasRgbOverlay_ = false;
+    if (_hasRgbOverlay) {
+        std::memset(_rgbOverlay, 0, sizeof(_rgbOverlay));
+        _hasRgbOverlay = false;
     }
 }
 
 void Video::setRgbPixel(int x, int y, uint32_t rgba) {
-    if (x < clipX1_ || x >= clipX2_ || y < clipY1_ || y >= clipY2_) return;
-    rgbOverlay_[y * SCREEN_W + x] = rgba;
-    if (rgba != 0) hasRgbOverlay_ = true;
+    if (x < _clipX1 || x >= _clipX2 || y < _clipY1 || y >= _clipY2) return;
+    _rgbOverlay[y * SCREEN_W + x] = rgba;
+    if (rgba != 0) _hasRgbOverlay = true;
 }
 
 void Video::setClip(int x1, int y1, int x2, int y2) {
-    clipX1_ = std::clamp(x1, 0, SCREEN_W);
-    clipY1_ = std::clamp(y1, 0, SCREEN_H);
-    clipX2_ = std::clamp(x2, 0, SCREEN_W);
-    clipY2_ = std::clamp(y2, 0, SCREEN_H);
+    _clipX1 = std::clamp(x1, 0, SCREEN_W);
+    _clipY1 = std::clamp(y1, 0, SCREEN_H);
+    _clipX2 = std::clamp(x2, 0, SCREEN_W);
+    _clipY2 = std::clamp(y2, 0, SCREEN_H);
 }
 
 void Video::resetClip() {
-    clipX1_ = 0; clipY1_ = 0; clipX2_ = SCREEN_W; clipY2_ = SCREEN_H;
+    _clipX1 = 0; _clipY1 = 0; _clipX2 = SCREEN_W; _clipY2 = SCREEN_H;
 }
 
 void Video::setPalette(const uint8_t* rgb6, int startIdx, int count) {
@@ -60,12 +60,12 @@ void Video::setPalette(const uint8_t* rgb6, int startIdx, int count) {
     int end = std::min(256, startIdx + count);
     for (int i = startIdx; i < end; ++i) {
         int s = (i - startIdx) * 3;
-        basePal_[i * 3 + 0] = std::min<uint8_t>(63, rgb6[s + 0]);
-        basePal_[i * 3 + 1] = std::min<uint8_t>(63, rgb6[s + 1]);
-        basePal_[i * 3 + 2] = std::min<uint8_t>(63, rgb6[s + 2]);
+        _basePal[i * 3 + 0] = std::min<uint8_t>(63, rgb6[s + 0]);
+        _basePal[i * 3 + 1] = std::min<uint8_t>(63, rgb6[s + 1]);
+        _basePal[i * 3 + 2] = std::min<uint8_t>(63, rgb6[s + 2]);
     }
     applyBrightness();
-    shadeDirty_ = true; // Lazy rebuild: avoids 500k-iter stall during DFA palette updates!
+    _shadeDirty = true; // Lazy rebuild: avoids 500k-iter stall during DFA palette updates!
 }
 
 void Video::setPaletteFromD3GR(const D3GR& gr) {
@@ -79,31 +79,31 @@ void Video::setPalette8(const uint8_t* rgb8, int startIdx, int count) {
     int end = std::min(256, startIdx + count);
     for (int i = startIdx; i < end; ++i) {
         int s = (i - startIdx) * 3;
-        basePal_[i * 3 + 0] = rgb8[s + 0] >> 2;
-        basePal_[i * 3 + 1] = rgb8[s + 1] >> 2;
-        basePal_[i * 3 + 2] = rgb8[s + 2] >> 2;
+        _basePal[i * 3 + 0] = rgb8[s + 0] >> 2;
+        _basePal[i * 3 + 1] = rgb8[s + 1] >> 2;
+        _basePal[i * 3 + 2] = rgb8[s + 2] >> 2;
     }
     applyBrightness();
-    shadeDirty_ = true;
+    _shadeDirty = true;
 }
 
 void Video::setFogColorIndex(uint8_t idx) {
-    fogIdx_ = idx;
-    shadeDirty_ = true;
+    _fogIdx = idx;
+    _shadeDirty = true;
 }
 
 void Video::setBrightness(int8_t gamma) {
-    brightness_ = gamma;
+    _brightness = gamma;
     applyBrightness();
-    shadeDirty_ = true;
+    _shadeDirty = true;
 }
 
 void Video::applyBrightness() {
-    int g = std::max<int>(brightness_, -35);
+    int g = std::max<int>(_brightness, -35);
     for (int i = 0; i < 256; ++i) {
-        int r = basePal_[i * 3 + 0];
-        int gr = basePal_[i * 3 + 1];
-        int b = basePal_[i * 3 + 2];
+        int r = _basePal[i * 3 + 0];
+        int gr = _basePal[i * 3 + 1];
+        int b = _basePal[i * 3 + 2];
         if (g < 0) {
             r  = (r  * (g + 40)) / 40;
             gr = (gr * (g + 40)) / 40;
@@ -113,9 +113,9 @@ void Video::applyBrightness() {
             int adj = (minHeadroom * (g / 2)) / 40;
             r += adj; gr += adj; b += adj;
         }
-        activePal_[i * 3 + 0] = static_cast<uint8_t>(std::clamp(r, 0, 63));
-        activePal_[i * 3 + 1] = static_cast<uint8_t>(std::clamp(gr, 0, 63));
-        activePal_[i * 3 + 2] = static_cast<uint8_t>(std::clamp(b, 0, 63));
+        _activePal[i * 3 + 0] = static_cast<uint8_t>(std::clamp(r, 0, 63));
+        _activePal[i * 3 + 1] = static_cast<uint8_t>(std::clamp(gr, 0, 63));
+        _activePal[i * 3 + 2] = static_cast<uint8_t>(std::clamp(b, 0, 63));
     }
 }
 
@@ -124,9 +124,9 @@ uint8_t Video::findNearestL1(int r, int g, int b, int startIdx, int endIdx) cons
     uint8_t bestIdx = 1;
     auto checkRange = [&](int lo, int hi) {
         for (int c = lo; c < hi; ++c) {
-            int dr = std::abs(r - static_cast<int>(activePal_[c * 3 + 0]));
-            int dg = std::abs(g - static_cast<int>(activePal_[c * 3 + 1]));
-            int db = std::abs(b - static_cast<int>(activePal_[c * 3 + 2]));
+            int dr = std::abs(r - static_cast<int>(_activePal[c * 3 + 0]));
+            int dg = std::abs(g - static_cast<int>(_activePal[c * 3 + 1]));
+            int db = std::abs(b - static_cast<int>(_activePal[c * 3 + 2]));
             int d = dr + dg + db;
             if (d < bestDist) {
                 bestDist = d;
@@ -142,57 +142,57 @@ uint8_t Video::findNearestL1(int r, int g, int b, int startIdx, int endIdx) cons
 void Video::rebuildShadeTables(int startIdx, int endIdx) const {
     startIdx = std::clamp(startIdx, 0, 256);
     endIdx = std::clamp(endIdx, 0, 256);
-    int fogR = activePal_[fogIdx_ * 3 + 0];
-    int fogG = activePal_[fogIdx_ * 3 + 1];
-    int fogB = activePal_[fogIdx_ * 3 + 2];
+    int fogR = _activePal[_fogIdx * 3 + 0];
+    int fogG = _activePal[_fogIdx * 3 + 1];
+    int fogB = _activePal[_fogIdx * 3 + 2];
 
     for (int s = 0; s <= 6; ++s) {
         for (int i = startIdx; i < endIdx; ++i) {
-            int r = (activePal_[i * 3 + 0] * (s + 1)) / 8 + (fogR * (7 - s)) / 8;
-            int g = (activePal_[i * 3 + 1] * (s + 1)) / 8 + (fogG * (7 - s)) / 8;
-            int b = (activePal_[i * 3 + 2] * (s + 1)) / 8 + (fogB * (7 - s)) / 8;
-            shade_[s][i] = findNearestL1(r, g, b, startIdx, endIdx);
+            int r = (_activePal[i * 3 + 0] * (s + 1)) / 8 + (fogR * (7 - s)) / 8;
+            int g = (_activePal[i * 3 + 1] * (s + 1)) / 8 + (fogG * (7 - s)) / 8;
+            int b = (_activePal[i * 3 + 2] * (s + 1)) / 8 + (fogB * (7 - s)) / 8;
+            _shade[s][i] = findNearestL1(r, g, b, startIdx, endIdx);
         }
-        shade_[s][0] = 0;
+        _shade[s][0] = 0;
     }
 
-    for (int i = 0; i < 256; ++i) shade_[7][i] = static_cast<uint8_t>(i);
+    for (int i = 0; i < 256; ++i) _shade[7][i] = static_cast<uint8_t>(i);
 
     for (int i = std::max(startIdx, 1); i < endIdx; ++i) {
-        int lum = ((30 * activePal_[i * 3 + 0] + 59 * activePal_[i * 3 + 1] + 11 * activePal_[i * 3 + 2]) / 100) / 4;
-        shade_[8][i]  = static_cast<uint8_t>(lum);
-        shade_[9][i]  = static_cast<uint8_t>(lum + 0x60);
-        shade_[10][i] = static_cast<uint8_t>(((lum * 10 + 8) / 16) + 0x7B);
-        shade_[11][i] = static_cast<uint8_t>(lum + 0x50);
+        int lum = ((30 * _activePal[i * 3 + 0] + 59 * _activePal[i * 3 + 1] + 11 * _activePal[i * 3 + 2]) / 100) / 4;
+        _shade[8][i]  = static_cast<uint8_t>(lum);
+        _shade[9][i]  = static_cast<uint8_t>(lum + 0x60);
+        _shade[10][i] = static_cast<uint8_t>(((lum * 10 + 8) / 16) + 0x7B);
+        _shade[11][i] = static_cast<uint8_t>(lum + 0x50);
     }
-    for (int t = 8; t <= 11; ++t) shade_[t][0] = 0;
-    shadeDirty_ = false;
+    for (int t = 8; t <= 11; ++t) _shade[t][0] = 0;
+    _shadeDirty = false;
 }
 
 const uint8_t* Video::shadeTable(int level) const {
-    if (level == 7 || level < 0 || level > 12) return shade_[7];
-    if (shadeDirty_) rebuildShadeTables(0, 256);
-    return shade_[level];
+    if (level == 7 || level < 0 || level > 12) return _shade[7];
+    if (_shadeDirty) rebuildShadeTables(0, 256);
+    return _shade[level];
 }
 
 void Video::putPixel(int x, int y, uint8_t color) {
-    if (x >= clipX1_ && x < clipX2_ && y >= clipY1_ && y < clipY2_) {
+    if (x >= _clipX1 && x < _clipX2 && y >= _clipY1 && y < _clipY2) {
         int idx = y * SCREEN_W + x;
-        fb_[idx] = color;
-        if (hasRgbOverlay_) rgbOverlay_[idx] = 0;
+        _fb[idx] = color;
+        if (_hasRgbOverlay) _rgbOverlay[idx] = 0;
     }
 }
 
 void Video::fillRect(int x, int y, int w, int h, uint8_t color) {
-    int x1 = std::max(x, clipX1_);
-    int y1 = std::max(y, clipY1_);
-    int x2 = std::min(x + w, clipX2_);
-    int y2 = std::min(y + h, clipY2_);
+    int x1 = std::max(x, _clipX1);
+    int y1 = std::max(y, _clipY1);
+    int x2 = std::min(x + w, _clipX2);
+    int y2 = std::min(y + h, _clipY2);
     if (x1 >= x2 || y1 >= y2) return;
     for (int py = y1; py < y2; ++py) {
-        std::memset(fb_ + py * SCREEN_W + x1, color, static_cast<size_t>(x2 - x1));
-        if (hasRgbOverlay_) {
-            std::memset(rgbOverlay_ + py * SCREEN_W + x1, 0, static_cast<size_t>(x2 - x1) * sizeof(uint32_t));
+        std::memset(_fb + py * SCREEN_W + x1, color, static_cast<size_t>(x2 - x1));
+        if (_hasRgbOverlay) {
+            std::memset(_rgbOverlay + py * SCREEN_W + x1, 0, static_cast<size_t>(x2 - x1) * sizeof(uint32_t));
         }
     }
 }
@@ -222,13 +222,13 @@ void Video::blitFrame(const D3GRFrame& frame, int x, int y, uint32_t flags, int 
 
     for (int sy = 0; sy < h; ++sy) {
         int py = dstY + sy;
-        if (py < clipY1_ || py >= clipY2_) continue;
+        if (py < _clipY1 || py >= _clipY2) continue;
         const uint8_t* srcRow = frame.pixels.data() + sy * w;
-        uint8_t* dstRow = fb_ + py * SCREEN_W;
-        uint32_t* ovRow = hasRgbOverlay_ ? (rgbOverlay_ + py * SCREEN_W) : nullptr;
+        uint8_t* dstRow = _fb + py * SCREEN_W;
+        uint32_t* ovRow = _hasRgbOverlay ? (_rgbOverlay + py * SCREEN_W) : nullptr;
         for (int sx = 0; sx < w; ++sx) {
             int px = dstX + (flipH ? (w - 1 - sx) : sx);
-            if (px < clipX1_ || px >= clipX2_) continue;
+            if (px < _clipX1 || px >= _clipX2) continue;
             uint8_t c = srcRow[sx];
             if (opaque || c != 0) {
                 dstRow[px] = lut[c];
@@ -263,14 +263,14 @@ void Video::blitFrameScaled(const D3GRFrame& frame, int x, int y,
     bool useOverride = (overridePal && overridePal->present && overridePal->count > 0);
     uint32_t ovLut[256] = {};
     if (useOverride) {
-        if (!hasRgbOverlay_) {
-            std::memset(rgbOverlay_, 0, sizeof(rgbOverlay_));
-            hasRgbOverlay_ = true;
+        if (!_hasRgbOverlay) {
+            std::memset(_rgbOverlay, 0, sizeof(_rgbOverlay));
+            _hasRgbOverlay = true;
         }
         int s = std::clamp(shadeLevel, 0, 7);
-        int fogR = activePal_[fogIdx_ * 3 + 0];
-        int fogG = activePal_[fogIdx_ * 3 + 1];
-        int fogB = activePal_[fogIdx_ * 3 + 2];
+        int fogR = _activePal[_fogIdx * 3 + 0];
+        int fogG = _activePal[_fogIdx * 3 + 1];
+        int fogB = _activePal[_fogIdx * 3 + 2];
         int pStart = overridePal->startIndex;
         int pEnd = std::min(256, pStart + static_cast<int>(overridePal->count));
         for (int i = pStart; i < pEnd; ++i) {
@@ -292,16 +292,16 @@ void Video::blitFrameScaled(const D3GRFrame& frame, int x, int y,
 
     for (int dy = 0; dy < dstH; ++dy) {
         int py = dstY + dy;
-        if (py < clipY1_ || py >= clipY2_) continue;
+        if (py < _clipY1 || py >= _clipY2) continue;
         int sy = static_cast<int>((static_cast<int64_t>(dy) * scaleY_fp16) >> 16);
         if (sy >= frame.height) sy = frame.height - 1;
         const uint8_t* srcRow = frame.pixels.data() + sy * frame.width;
-        uint8_t* dstRow = fb_ + py * SCREEN_W;
-        uint32_t* ovRow = hasRgbOverlay_ ? (rgbOverlay_ + py * SCREEN_W) : nullptr;
+        uint8_t* dstRow = _fb + py * SCREEN_W;
+        uint32_t* ovRow = _hasRgbOverlay ? (_rgbOverlay + py * SCREEN_W) : nullptr;
 
         for (int dx = 0; dx < dstW; ++dx) {
             int px = dstX + (flipH ? (dstW - 1 - dx) : dx);
-            if (px < clipX1_ || px >= clipX2_) continue;
+            if (px < _clipX1 || px >= _clipX2) continue;
             int sx = static_cast<int>((static_cast<int64_t>(dx) * scaleX_fp16) >> 16);
             if (sx >= frame.width) sx = frame.width - 1;
             uint8_t c = srcRow[sx];
@@ -368,19 +368,19 @@ int Video::measureText(const D3GR& font, const std::string& text) const {
 }
 
 void Video::present() {
-    if (!initialized_) return;
+    if (!_initialized) return;
     // Expand 6-bit VGA (0..63) to 8-bit ARGB8888
     uint32_t lut[256];
     for (int i = 0; i < 256; ++i) {
-        uint8_t r = static_cast<uint8_t>((activePal_[i * 3 + 0] << 2) | (activePal_[i * 3 + 0] >> 4));
-        uint8_t g = static_cast<uint8_t>((activePal_[i * 3 + 1] << 2) | (activePal_[i * 3 + 1] >> 4));
-        uint8_t b = static_cast<uint8_t>((activePal_[i * 3 + 2] << 2) | (activePal_[i * 3 + 2] >> 4));
+        uint8_t r = static_cast<uint8_t>((_activePal[i * 3 + 0] << 2) | (_activePal[i * 3 + 0] >> 4));
+        uint8_t g = static_cast<uint8_t>((_activePal[i * 3 + 1] << 2) | (_activePal[i * 3 + 1] >> 4));
+        uint8_t b = static_cast<uint8_t>((_activePal[i * 3 + 2] << 2) | (_activePal[i * 3 + 2] >> 4));
         lut[i] = 0xFF000000u | (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) | b;
     }
     for (int i = 0; i < SCREEN_W * SCREEN_H; ++i) {
-        rgba_[i] = (hasRgbOverlay_ && rgbOverlay_[i] != 0) ? rgbOverlay_[i] : lut[fb_[i]];
+        _rgba[i] = (_hasRgbOverlay && _rgbOverlay[i] != 0) ? _rgbOverlay[i] : lut[_fb[i]];
     }
-    sysVideoPresentARGB(rgba_, SCREEN_W, SCREEN_H);
+    sysVideoPresentARGB(_rgba, SCREEN_W, SCREEN_H);
 }
 
 void Video::toggleFullscreen() {
@@ -388,27 +388,29 @@ void Video::toggleFullscreen() {
 }
 
 bool Video::savePpm(const std::string& path) const {
-    FILE* f = std::fopen(path.c_str(), "wb");
+    SysFile* f = sysFileOpen(path.c_str(), SysFileMode::Write);
     if (!f) return false;
-    std::fprintf(f, "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
+    char hdr[64];
+    int hdrLen = std::snprintf(hdr, sizeof(hdr), "P6\n%d %d\n255\n", SCREEN_W, SCREEN_H);
+    if (hdrLen > 0) sysFileWrite(f, hdr, static_cast<size_t>(hdrLen));
     uint8_t row[SCREEN_W * 3];
     for (int y = 0; y < SCREEN_H; ++y) {
         for (int x = 0; x < SCREEN_W; ++x) {
             int p = y * SCREEN_W + x;
-            if (hasRgbOverlay_ && rgbOverlay_[p] != 0) {
-                uint32_t c = rgbOverlay_[p];
+            if (_hasRgbOverlay && _rgbOverlay[p] != 0) {
+                uint32_t c = _rgbOverlay[p];
                 row[x * 3 + 0] = static_cast<uint8_t>((c >> 16) & 0xFF);
                 row[x * 3 + 1] = static_cast<uint8_t>((c >> 8) & 0xFF);
                 row[x * 3 + 2] = static_cast<uint8_t>(c & 0xFF);
             } else {
-                uint8_t idx = fb_[p];
-                row[x * 3 + 0] = static_cast<uint8_t>((activePal_[idx * 3 + 0] << 2) | (activePal_[idx * 3 + 0] >> 4));
-                row[x * 3 + 1] = static_cast<uint8_t>((activePal_[idx * 3 + 1] << 2) | (activePal_[idx * 3 + 1] >> 4));
-                row[x * 3 + 2] = static_cast<uint8_t>((activePal_[idx * 3 + 2] << 2) | (activePal_[idx * 3 + 2] >> 4));
+                uint8_t idx = _fb[p];
+                row[x * 3 + 0] = static_cast<uint8_t>((_activePal[idx * 3 + 0] << 2) | (_activePal[idx * 3 + 0] >> 4));
+                row[x * 3 + 1] = static_cast<uint8_t>((_activePal[idx * 3 + 1] << 2) | (_activePal[idx * 3 + 1] >> 4));
+                row[x * 3 + 2] = static_cast<uint8_t>((_activePal[idx * 3 + 2] << 2) | (_activePal[idx * 3 + 2] >> 4));
             }
         }
-        std::fwrite(row, 1, sizeof(row), f);
+        sysFileWrite(f, row, sizeof(row));
     }
-    std::fclose(f);
+    sysFileClose(f);
     return true;
 }

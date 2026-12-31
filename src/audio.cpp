@@ -1,45 +1,41 @@
 #include "audio.h"
+#include "binary_io.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
-static uint32_t u32le(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
+using binio::u32le;
 
 Audio::~Audio() {
     shutdown();
 }
 
 bool Audio::init() {
-    useNativeMidi_ = sysMidiInit();
-    initialized_ = sysAudioInit(OUTPUT_RATE, 1024, &Audio::audioCallback, this);
-    return initialized_;
+    _useNativeMidi = sysMidiInit();
+    _initialized = sysAudioInit(OUTPUT_RATE, 1024, &Audio::audioCallback, this);
+    return _initialized;
 }
 
 void Audio::shutdown() {
-    if (initialized_) {
+    if (_initialized) {
         sysAudioShutdown();
-        initialized_ = false;
+        _initialized = false;
     }
-    if (useNativeMidi_) {
+    if (_useNativeMidi) {
         sysMidiAllNotesOff();
         sysMidiShutdown();
-        useNativeMidi_ = false;
+        _useNativeMidi = false;
     }
 }
 
 void Audio::playPcm(const uint8_t* data, size_t len, bool loop, float volume, uint32_t tag) {
-    if (!data || len == 0 || !initialized_) return;
-    std::lock_guard<std::mutex> lk(mtx_);
+    if (!data || len == 0 || !_initialized) return;
+    std::lock_guard<std::mutex> lk(_mtx);
     int slot = 0;
     for (int i = 0; i < MAX_VOICES; ++i) {
-        if (!voices_[i].active) { slot = i; break; }
+        if (!_voices[i].active) { slot = i; break; }
     }
-    auto& v = voices_[slot];
+    auto& v = _voices[slot];
     v.data.assign(data, data + len);
     v.pos = 0.0;
     v.lpState = 0.0f;
@@ -51,20 +47,20 @@ void Audio::playPcm(const uint8_t* data, size_t len, bool loop, float volume, ui
 }
 
 void Audio::playSpeech(const uint8_t* data, size_t len, float volume) {
-    if (!data || len == 0 || !initialized_) return;
-    std::lock_guard<std::mutex> lk(mtx_);
+    if (!data || len == 0 || !_initialized) return;
+    std::lock_guard<std::mutex> lk(_mtx);
     // Replace any currently playing speech voice so lines never talk over each other
     int slot = -1;
     for (int i = 0; i < MAX_VOICES; ++i) {
-        if (voices_[i].active && voices_[i].isSpeech) { slot = i; break; }
+        if (_voices[i].active && _voices[i].isSpeech) { slot = i; break; }
     }
     if (slot < 0) {
         slot = 0;
         for (int i = 0; i < MAX_VOICES; ++i) {
-            if (!voices_[i].active) { slot = i; break; }
+            if (!_voices[i].active) { slot = i; break; }
         }
     }
-    auto& v = voices_[slot];
+    auto& v = _voices[slot];
     v.data.assign(data, data + len);
     v.pos = 0.0;
     v.lpState = 0.0f;
@@ -76,28 +72,28 @@ void Audio::playSpeech(const uint8_t* data, size_t len, float volume) {
 }
 
 bool Audio::isSpeechPlaying() const {
-    if (!initialized_ || muted_) return false;
-    std::lock_guard<std::mutex> lk(mtx_);
+    if (!_initialized || _muted) return false;
+    std::lock_guard<std::mutex> lk(_mtx);
     for (int i = 0; i < MAX_VOICES; ++i) {
-        if (voices_[i].active && voices_[i].isSpeech) return true;
+        if (_voices[i].active && _voices[i].isSpeech) return true;
     }
     return false;
 }
 
 void Audio::stopSpeech() {
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::mutex> lk(_mtx);
     for (int i = 0; i < MAX_VOICES; ++i) {
-        if (voices_[i].active && voices_[i].isSpeech) {
-            voices_[i].active = false;
+        if (_voices[i].active && _voices[i].isSpeech) {
+            _voices[i].active = false;
         }
     }
 }
 
 void Audio::toggleLoopPcm(uint32_t tag, const uint8_t* data, size_t len, float volume) {
-    if (!initialized_) return;
+    if (!_initialized) return;
     {
-        std::lock_guard<std::mutex> lk(mtx_);
-        for (auto& v : voices_) {
+        std::lock_guard<std::mutex> lk(_mtx);
+        for (auto& v : _voices) {
             if (v.active && v.loop && v.tag == tag) {
                 v.active = false; // Already playing -> stop it! (ANVIL.EXE 0x27679)
                 return;
@@ -107,9 +103,37 @@ void Audio::toggleLoopPcm(uint32_t tag, const uint8_t* data, size_t len, float v
     playPcm(data, len, true, volume, tag);
 }
 
+void Audio::setSfxVolume(float v) {
+    _sfxVol = std::clamp(v, 0.0f, 1.5f);
+}
+
+void Audio::setMusicVolume(float v) {
+    std::lock_guard<std::mutex> lk(_mtx);
+    _musicVol = std::clamp(v, 0.0f, 1.5f);
+    applyNativeMidiVolume();
+}
+
+void Audio::setMuted(bool m) {
+    std::lock_guard<std::mutex> lk(_mtx);
+    _muted = m;
+    if (_useNativeMidi) {
+        if (_muted) sysMidiAllNotesOff();
+        applyNativeMidiVolume();
+    }
+}
+
+void Audio::applyNativeMidiVolume() {
+    if (!_useNativeMidi) return;
+    float gain = _muted ? 0.0f : _musicVol;
+    for (uint8_t ch = 0; ch < 16; ++ch) {
+        int vol = std::clamp(static_cast<int>(std::lround(_channels[ch].volume * 127.0f * gain)), 0, 127);
+        sysMidiSend(static_cast<uint8_t>(0xB0u | ch), 7, static_cast<uint8_t>(vol));
+    }
+}
+
 void Audio::stopAllPcm() {
-    std::lock_guard<std::mutex> lk(mtx_);
-    for (auto& v : voices_) v.active = false;
+    std::lock_guard<std::mutex> lk(_mtx);
+    for (auto& v : _voices) v.active = false;
 }
 
 bool Audio::parseHmp(const uint8_t* data, size_t len, std::vector<MidiEvent>& outEvents,
@@ -215,36 +239,46 @@ void Audio::playHmp(const uint8_t* data, size_t len, bool loop) {
     uint32_t div = 120, bpm = 120;
     if (!parseHmp(data, len, evs, div, bpm)) return;
 
-    std::lock_guard<std::mutex> lk(mtx_);
-    if (useNativeMidi_) sysMidiAllNotesOff();
-    musicEvents_ = std::move(evs);
-    musicDivision_ = div;
+    std::lock_guard<std::mutex> lk(_mtx);
+    if (_useNativeMidi) sysMidiAllNotesOff();
+    _musicEvents = std::move(evs);
+    _musicDivision = div;
     // HMI SOS HMP delta ticks are pre-scaled to fixed 120 Hz (div ticks/sec)
-    ticksPerSample_ = static_cast<double>(div) / static_cast<double>(OUTPUT_RATE);
-    musicIdx_ = 0;
-    musicTick_ = 0.0;
-    musicLoop_ = loop;
-    musicPlaying_ = true;
-    for (auto& n : notes_) n.active = false;
-    for (auto& ch : channels_) ch = MidiChannel{};
+    _ticksPerSample = static_cast<double>(div) / static_cast<double>(OUTPUT_RATE);
+    _musicIdx = 0;
+    _musicTick = 0.0;
+    _musicLoop = loop;
+    _musicPlaying = true;
+    for (auto& n : _notes) n.active = false;
+    for (auto& ch : _channels) ch = MidiChannel{};
+    applyNativeMidiVolume();
 }
 
 void Audio::stopMusic() {
-    std::lock_guard<std::mutex> lk(mtx_);
-    musicPlaying_ = false;
-    if (useNativeMidi_) sysMidiAllNotesOff();
-    for (auto& n : notes_) n.active = false;
+    std::lock_guard<std::mutex> lk(_mtx);
+    _musicPlaying = false;
+    if (_useNativeMidi) sysMidiAllNotesOff();
+    for (auto& n : _notes) n.active = false;
 }
 
 void Audio::handleMidiEvent(const MidiEvent& ev) {
     if (ev.status == 0xFF && ev.d1 == 0x51 && ev.tempoUs > 0) {
         double beatsPerSec = 1000000.0 / static_cast<double>(ev.tempoUs);
-        ticksPerSample_ = (static_cast<double>(musicDivision_) * beatsPerSec) / OUTPUT_RATE;
+        _ticksPerSample = (static_cast<double>(_musicDivision) * beatsPerSec) / OUTPUT_RATE;
         return;
     }
 
-    if (useNativeMidi_) {
-        if (!muted_) {
+    if (_useNativeMidi) {
+        uint8_t type = ev.status & 0xF0u;
+        uint8_t ch   = ev.status & 0x0Fu;
+        if (type == 0xB0 && ev.d1 == 7) {
+            _channels[ch].volume = ev.d2 / 127.0f;
+            float gain = _muted ? 0.0f : _musicVol;
+            int scaled = std::clamp(static_cast<int>(std::lround(ev.d2 * gain)), 0, 127);
+            sysMidiSend(ev.status, 7, static_cast<uint8_t>(scaled));
+            return;
+        }
+        if (!_muted) {
             sysMidiSend(ev.status, ev.d1, ev.d2);
         }
         return;
@@ -254,35 +288,35 @@ void Audio::handleMidiEvent(const MidiEvent& ev) {
     uint8_t ch   = ev.status & 0x0Fu;
 
     if (type == 0xC0) {
-        channels_[ch].program = ev.d1;
+        _channels[ch].program = ev.d1;
     } else if (type == 0xB0) {
-        if (ev.d1 == 7) channels_[ch].volume = ev.d2 / 127.0f;
-        else if (ev.d1 == 11) channels_[ch].expression = ev.d2 / 127.0f;
-        else if (ev.d1 == 10) channels_[ch].pan = ev.d2 / 127.0f;
+        if (ev.d1 == 7) _channels[ch].volume = ev.d2 / 127.0f;
+        else if (ev.d1 == 11) _channels[ch].expression = ev.d2 / 127.0f;
+        else if (ev.d1 == 10) _channels[ch].pan = ev.d2 / 127.0f;
         else if (ev.d1 == 120 || ev.d1 == 123) {
-            for (auto& n : notes_) {
+            for (auto& n : _notes) {
                 if (n.active && n.channel == ch) n.releasing = true;
             }
         }
     } else if (type == 0xE0) {
         int val = (static_cast<int>(ev.d2) << 7) | ev.d1;
         float semi = ((val - 8192) / 8192.0f) * 2.0f;
-        channels_[ch].pitchBend = std::pow(2.0f, semi / 12.0f);
+        _channels[ch].pitchBend = std::pow(2.0f, semi / 12.0f);
     } else if (type == 0x90 && ev.d2 > 0) {
         int slot = 0;
         float lowestEnv = 999.0f;
         for (int i = 0; i < MAX_SYNTH_NOTES; ++i) {
-            if (!notes_[i].active) { slot = i; break; }
-            if (notes_[i].releasing && notes_[i].env < lowestEnv) {
-                lowestEnv = notes_[i].env;
+            if (!_notes[i].active) { slot = i; break; }
+            if (_notes[i].releasing && _notes[i].env < lowestEnv) {
+                lowestEnv = _notes[i].env;
                 slot = i;
             }
         }
-        auto& n = notes_[slot];
+        auto& n = _notes[slot];
         n.active = true;
         n.channel = ch;
         n.note = ev.d1;
-        n.program = channels_[ch].program;
+        n.program = _channels[ch].program;
         n.percussion = (ch == 9);
         double freq = 440.0 * std::pow(2.0, (static_cast<int>(ev.d1) - 69) / 12.0);
         n.phase = 0.0f;
@@ -307,7 +341,7 @@ void Audio::handleMidiEvent(const MidiEvent& ev) {
             n.attackRate = 0.02f; n.decayMul = 0.99982f; n.releaseMul = 0.9985f;
         }
     } else if (type == 0x80 || (type == 0x90 && ev.d2 == 0)) {
-        for (auto& n : notes_) {
+        for (auto& n : _notes) {
             if (n.active && n.channel == ch && n.note == ev.d1) {
                 n.releasing = true;
             }
@@ -316,27 +350,27 @@ void Audio::handleMidiEvent(const MidiEvent& ev) {
 }
 
 void Audio::stepMusic(int frames) {
-    if (!musicPlaying_ || musicEvents_.empty()) return;
-    musicTick_ += ticksPerSample_ * frames;
-    while (musicIdx_ < musicEvents_.size() && musicEvents_[musicIdx_].tick <= musicTick_) {
-        handleMidiEvent(musicEvents_[musicIdx_]);
-        ++musicIdx_;
+    if (!_musicPlaying || _musicEvents.empty()) return;
+    _musicTick += _ticksPerSample * frames;
+    while (_musicIdx < _musicEvents.size() && _musicEvents[_musicIdx].tick <= _musicTick) {
+        handleMidiEvent(_musicEvents[_musicIdx]);
+        ++_musicIdx;
     }
-    if (musicIdx_ >= musicEvents_.size()) {
-        if (musicLoop_) {
-            musicIdx_ = 0;
-            musicTick_ = 0.0;
+    if (_musicIdx >= _musicEvents.size()) {
+        if (_musicLoop) {
+            _musicIdx = 0;
+            _musicTick = 0.0;
         } else {
-            musicPlaying_ = false;
+            _musicPlaying = false;
         }
     }
 }
 
 void Audio::mix(int16_t* out, int frames) {
     std::memset(out, 0, static_cast<size_t>(frames) * 2 * sizeof(int16_t));
-    if (muted_) return;
+    if (_muted) return;
 
-    std::lock_guard<std::mutex> lk(mtx_);
+    std::lock_guard<std::mutex> lk(_mtx);
 
     constexpr int BLOCK = 64;
     const double pcmStep = static_cast<double>(SRC_PCM_RATE) / static_cast<double>(OUTPUT_RATE);
@@ -350,7 +384,7 @@ void Audio::mix(int16_t* out, int frames) {
             float sampleR = 0.0f;
 
             // Mix PCM voices (RES.007 / RES.009) with linear interpolation + gentle low-pass
-            for (auto& v : voices_) {
+            for (auto& v : _voices) {
                 if (!v.active || v.data.empty()) continue;
                 size_t idx = static_cast<size_t>(v.pos);
                 if (idx >= v.data.size()) {
@@ -369,18 +403,18 @@ void Audio::mix(int16_t* out, int frames) {
                 float raw = s0 + frac * (s1 - s0);
                 // Smooth 1-pole low-pass to remove 11kHz Nyquist aliasing
                 v.lpState += 0.45f * (raw - v.lpState);
-                float s = v.lpState * v.volume * sfxVol_;
+                float s = v.lpState * v.volume * _sfxVol;
                 sampleL += s;
                 sampleR += s;
                 v.pos += pcmStep;
             }
 
             // Mix 32-voice stereo polyphonic HMP software synth (when native hardware MIDI is not active)
-            if (musicPlaying_ && !useNativeMidi_) {
+            if (_musicPlaying && !_useNativeMidi) {
                 float msL = 0.0f, msR = 0.0f;
-                for (auto& n : notes_) {
+                for (auto& n : _notes) {
                     if (!n.active) continue;
-                    const auto& ch = channels_[n.channel];
+                    const auto& ch = _channels[n.channel];
 
                     // Envelope update
                     if (n.inAttack) {
@@ -431,8 +465,8 @@ void Audio::mix(int16_t* out, int frames) {
                     msL += osc * gain * (1.0f - ch.pan * 0.5f);
                     msR += osc * gain * (0.5f + ch.pan * 0.5f);
                 }
-                sampleL += msL * musicVol_;
-                sampleR += msR * musicVol_;
+                sampleL += msL * _musicVol;
+                sampleR += msR * _musicVol;
             }
 
             // Soft-clipping (tanh) prevents harsh digital distortion

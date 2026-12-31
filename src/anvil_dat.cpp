@@ -1,20 +1,10 @@
 #include "anvil_dat.h"
+#include "binary_io.h"
 #include <cstring>
 
-static uint16_t u16le(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-static int16_t s16le(const uint8_t* p) {
-    return static_cast<int16_t>(u16le(p));
-}
-
-static uint32_t u32le(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
+using binio::u16le;
+using binio::s16le;
+using binio::u32le;
 
 bool AnvilDat::load(const Vfs& vfs) {
     std::vector<uint8_t> buf;

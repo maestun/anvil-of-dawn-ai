@@ -1,6 +1,6 @@
 #pragma once
+#include "sys/sys.h"
 #include <cstdint>
-#include <cstdio>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -31,16 +31,16 @@ public:
 
     bool exists(const std::string& filename) const;
 
-    const std::string& dataDir() const { return dataDir_; }
+    const std::string& dataDir() const { return _dataDir; }
 
 private:
     bool indexIso(const std::string& isoPath);
     void parseIsoDir(uint32_t lba, uint32_t size, const std::string& prefix);
     bool findLocalPath(const std::string& upperName, std::string& outPath) const;
 
-    std::string dataDir_;
-    std::string isoPath_;
-    FILE* isoFile_ = nullptr;
-    std::unordered_map<std::string, std::string> localFiles_; // UPPER_BASENAME -> full path
-    std::unordered_map<std::string, IsoEntry> isoFiles_;      // UPPER_BASENAME -> ISO LBA/size
+    std::string _dataDir;
+    std::string _isoPath;
+    SysFile* _isoFile = nullptr;
+    std::unordered_map<std::string, std::string> _localFiles; // UPPER_BASENAME -> full path
+    std::unordered_map<std::string, IsoEntry> _isoFiles;      // UPPER_BASENAME -> ISO LBA/size
 };

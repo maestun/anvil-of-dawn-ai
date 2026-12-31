@@ -12,36 +12,36 @@ static constexpr int DIR_RIGHT_X[4] = { 1,  0, -1,  0};
 static constexpr int DIR_RIGHT_Y[4] = { 0,  1,  0, -1};
 
 void DungeonRenderer::init(ResourceManager* res, Video* video) {
-    res_ = res;
-    video_ = video;
-    d3grCache_.clear();
+    _res = res;
+    _video = video;
+    _d3grCache.clear();
 }
 
 const D3GR* DungeonRenderer::getD3GR(uint32_t resId) {
-    if (!res_ || resId == 0) return nullptr;
-    auto it = d3grCache_.find(resId);
-    if (it != d3grCache_.end()) return &it->second;
+    if (!_res || resId == 0) return nullptr;
+    auto it = _d3grCache.find(resId);
+    if (it != _d3grCache.end()) return &it->second;
 
-    const auto* raw = res_->get(resId);
+    const auto* raw = _res->get(resId);
     if (!raw || raw->empty()) return nullptr;
 
     D3GR gr;
     if (!gr.parse(*raw)) return nullptr;
-    auto [ins, _] = d3grCache_.emplace(resId, std::move(gr));
+    auto [ins, _] = _d3grCache.emplace(resId, std::move(gr));
     return &ins->second;
 }
 
 void DungeonRenderer::onLevelLoaded(const DungeonLevel& level) {
     // 1. Load shared UI/item palette (0..143) from RES.001[25]
     if (const D3GR* uiPal = getD3GR(makeResId(1, 0x0019))) {
-        video_->setPaletteFromD3GR(*uiPal);
+        _video->setPaletteFromD3GR(*uiPal);
     }
     // 2. Load dungeon tileset palette (208..255) from RES.004[tilesetId * 27]
     uint32_t base = level.tilesetBaseRes();
     for (uint32_t off : {0u, 2u, 3u, 1u}) {
         if (const D3GR* ts = getD3GR(base + off)) {
             if (ts->palette().present) {
-                video_->setPaletteFromD3GR(*ts);
+                _video->setPaletteFromD3GR(*ts);
                 break;
             }
         }
@@ -52,7 +52,7 @@ void DungeonRenderer::onLevelLoaded(const DungeonLevel& level) {
         if (t.type == Thing::TYPE_MONSTER || t.type == Thing::TYPE_NPC || t.type == Thing::TYPE_PROP) {
             if (const D3GR* gr = getD3GR(t.resId)) {
                 if (gr->palette().present) {
-                    video_->setPaletteFromD3GR(*gr);
+                    _video->setPaletteFromD3GR(*gr);
                 }
             }
         }
@@ -73,7 +73,7 @@ int DungeonRenderer::getWallFrameWidth(uint32_t wallResId, int frameIdx) {
 }
 
 void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, int stepPhase) {
-    if (!res_ || !video_) return;
+    if (!_res || !_video) return;
     dir &= 3;
     stepPhase = std::clamp(stepPhase, 0, 3);
 
@@ -83,32 +83,32 @@ void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, i
     for (int i = 0; i < 21; ++i) {
         int fx = FRUSTUM_CELLS[i].fwd;
         int lx = FRUSTUM_CELLS[i].lat;
-        cellX_[i] = (px + fx * DIR_FWD_X[dir] + lx * DIR_RIGHT_X[dir]) & 63;
-        cellY_[i] = (py + fx * DIR_FWD_Y[dir] + lx * DIR_RIGHT_Y[dir]) & 63;
-        cellVisible_[i] = true;
+        _cellX[i] = (px + fx * DIR_FWD_X[dir] + lx * DIR_RIGHT_X[dir]) & 63;
+        _cellY[i] = (py + fx * DIR_FWD_Y[dir] + lx * DIR_RIGHT_Y[dir]) & 63;
+        _cellVisible[i] = true;
     }
 
     // Mark player cell explored
     level.flagsAt(px, py) |= 0x01;
 
     // Map 21 cells to 29 wall slots (default 0xFF = open)
-    std::memset(slotWall_, 0xFF, sizeof(slotWall_));
-    for (int s = 0; s < 29; ++s) slotCellIdx_[s] = -1;
+    std::memset(_slotWall, 0xFF, sizeof(_slotWall));
+    for (int s = 0; s < 29; ++s) _slotCellIdx[s] = -1;
 
     for (int c = 0; c < 21; ++c) {
-        uint8_t w = level.cell(cellX_[c], cellY_[c]);
-        if (cellVisible_[c]) {
-            level.flagsAt(cellX_[c], cellY_[c]) |= 0x01;
+        uint8_t w = level.cell(_cellX[c], _cellY[c]);
+        if (_cellVisible[c]) {
+            level.flagsAt(_cellX[c], _cellY[c]) |= 0x01;
         }
         uint8_t s0 = CELL_TO_SLOTS[c][0];
         uint8_t s1 = CELL_TO_SLOTS[c][1];
-        if (s0 < 28) { slotWall_[s0] = w; slotCellIdx_[s0] = c; }
-        if (s1 < 28) { slotWall_[s1] = w; slotCellIdx_[s1] = c; }
+        if (s0 < 28) { _slotWall[s0] = w; _slotCellIdx[s0] = c; }
+        if (s1 < 28) { _slotWall[s1] = w; _slotCellIdx[s1] = c; }
 
         // If solid wall (0 or 1) OR closed double door (TYPE_ARCH), occlude cells behind it (matching DOSBox 08_check.png!)
         bool blocksVision = (w == 0 || w == 1);
-        if (!blocksVision && cellVisible_[c]) {
-            uint16_t cur = level.headAt(cellX_[c], cellY_[c]);
+        if (!blocksVision && _cellVisible[c]) {
+            uint16_t cur = level.headAt(_cellX[c], _cellY[c]);
             while (cur != 0xFFFF && cur < DungeonLevel::MAX_THINGS) {
                 const auto& t = level.things[cur];
                 if (t.type == Thing::TYPE_ARCH && t.frame < 3) { blocksVision = true; break; }
@@ -119,7 +119,7 @@ void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, i
             for (int k = 0; k < 4; ++k) {
                 uint8_t occ = CELL_OCCLUDE[c][k];
                 if (occ > 0 && occ < 21) {
-                    cellVisible_[occ] = false;
+                    _cellVisible[occ] = false;
                 }
             }
         }
@@ -127,38 +127,38 @@ void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, i
 
     // Apply exact ANVIL.EXE (0x1442c) SLOT_OCCLUDE wall-face occlusion pass
     for (int i = 0; i < 29; ++i) {
-        if (slotWall_[i] != 0xFF) {
+        if (_slotWall[i] != 0xFF) {
             for (int j = i + 1; j < 29; ++j) {
                 if (SLOT_OCCLUDE[i][j] != 0) {
-                    slotWall_[j] = 0xFF;
+                    _slotWall[j] = 0xFF;
                 }
             }
         }
     }
 
     // 2. Draw floor & ceiling backdrops (opaque, 0x13da0)
-    video_->clear(0);
+    _video->clear(0);
     D3GRFrame frame;
     if (const D3GR* floorGr = getD3GR(baseRes + 3)) {
         uint16_t fi = static_cast<uint16_t>(stepPhase < floorGr->numFrames() ? stepPhase : 0);
         if (floorGr->decodeFrame(fi, frame)) {
-            video_->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
+            _video->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
         }
     }
     if (const D3GR* ceilGr = getD3GR(baseRes + 2)) {
         uint16_t fi = static_cast<uint16_t>(stepPhase < ceilGr->numFrames() ? stepPhase : 0);
         if (ceilGr->decodeFrame(fi, frame)) {
-            video_->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
+            _video->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
         }
     }
 
     // 3. Exact ANVIL.EXE 0x14a13..0x14cf4 painter's algorithm back-to-front: slots 27 -> 0
     for (int slot = 27; slot >= 0; --slot) {
-        int cIdx = slotCellIdx_[slot];
-        int cx = (cIdx >= 0) ? cellX_[cIdx] : px;
-        int cy = (cIdx >= 0) ? cellY_[cIdx] : py;
+        int cIdx = _slotCellIdx[slot];
+        int cx = (cIdx >= 0) ? _cellX[cIdx] : px;
+        int cy = (cIdx >= 0) ? _cellY[cIdx] : py;
 
-        uint8_t wallType = slotWall_[slot];
+        uint8_t wallType = _slotWall[slot];
         int frameIdx = SLOT_BASE_FRAME[slot] + stepPhase + SLOT_FRAME_ADD[slot];
         uint32_t wallRes = baseRes + (wallType == 1 ? 1u : 0u);
         int w = getWallFrameWidth(wallRes, frameIdx);
@@ -169,7 +169,7 @@ void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, i
             if (const D3GR* wallGr = getD3GR(wallRes)) {
                 if (frameIdx >= 0 && frameIdx < wallGr->numFrames()) {
                     if (wallGr->decodeFrame(static_cast<uint16_t>(frameIdx), frame)) {
-                        video_->blitFrame(frame, xOff, 0, blitFlags, 7);
+                        _video->blitFrame(frame, xOff, 0, blitFlags, 7);
                     }
                 }
             }
@@ -181,10 +181,10 @@ void DungeonRenderer::renderView(DungeonLevel& level, int px, int py, int dir, i
 
         // Exact ANVIL.EXE 0x14bec..0x14cf4 floor-thing interleaving at the 4 depth boundaries:
         auto drawCellThingsIfOpen = [&](int ci) {
-            if (ci < 0 || ci >= 21 || !cellVisible_[ci]) return;
-            uint8_t rawCell = level.cell(cellX_[ci], cellY_[ci]);
+            if (ci < 0 || ci >= 21 || !_cellVisible[ci]) return;
+            uint8_t rawCell = level.cell(_cellX[ci], _cellY[ci]);
             if (rawCell == 0xFF || rawCell == 0x02) {
-                drawFloorThings(level, cellX_[ci], cellY_[ci], ci, dir, stepPhase, 0);
+                drawFloorThings(level, _cellX[ci], _cellY[ci], ci, dir, stepPhase, 0);
             }
         };
         if (slot == 19) {
@@ -223,7 +223,7 @@ void DungeonRenderer::drawWallDecals(const DungeonLevel& level, int cellX, int c
                 if (const D3GR* gr = getD3GR(t.resId)) {
                     uint16_t df = static_cast<uint16_t>(frameIdx - 36);
                     if (df < gr->numFrames() && gr->decodeFrame(df, frame) && !frame.pixels.empty()) {
-                        video_->blitFrame(frame, xOff, 0, blitFlags, 7);
+                        _video->blitFrame(frame, xOff, 0, blitFlags, 7);
                     }
                 }
             }
@@ -239,7 +239,7 @@ void DungeonRenderer::drawWallDecals(const DungeonLevel& level, int cellX, int c
                     // Never clamp frameIdx to numFrames-1 (prevents drawing wrong-depth frames!)
                     if (frameIdx >= 0 && frameIdx < gr->numFrames() &&
                         gr->decodeFrame(static_cast<uint16_t>(frameIdx), frame) && !frame.pixels.empty()) {
-                        video_->blitFrame(frame, xOff, 0, blitFlags, 7);
+                        _video->blitFrame(frame, xOff, 0, blitFlags, 7);
                     }
                 }
             }
@@ -332,7 +332,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
                 }
                 uint16_t df = static_cast<uint16_t>(std::min<int>(archFrame, std::max(0, static_cast<int>(gr->numFrames()) - 1)));
                 if (gr->decodeFrame(df, frame) && !frame.pixels.empty()) {
-                    video_->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
+                    _video->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
                 }
             }
             continue;
@@ -341,7 +341,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
         if (t.type == Thing::TYPE_PIT && (t.flags & 0x02)) {
             if (const D3GR* gr = getD3GR(t.resId)) {
                 if (gr->decodeFrame(0, frame) && !frame.pixels.empty()) {
-                    video_->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
+                    _video->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
                 }
             }
             continue;
@@ -351,7 +351,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
             (t.type == Thing::TYPE_SECRET_W2 && !(t.flags & 0x01))) {
             if (const D3GR* gr = getD3GR(t.resId)) {
                 if (gr->decodeFrame(0, frame) && !frame.pixels.empty()) {
-                    video_->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
+                    _video->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade);
                 }
             }
             continue;
@@ -362,7 +362,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
                 uint16_t fi = static_cast<uint16_t>((t.frame) % std::max<uint16_t>(1, gr->numFrames()));
                 if (gr->decodeFrame(fi, frame) && !frame.pixels.empty()) {
                     const D3GRPalette* palOv = gr->palette().present ? &gr->palette() : nullptr;
-                    video_->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade, palOv);
+                    _video->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade, palOv);
                 }
             }
             continue;
@@ -383,7 +383,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
                         // Exact ANVIL.EXE 0x201b4..0x201ee: horizontal-flip compensation for scaled sprites
                         drawX += static_cast<int>((0x1400000LL / dp.scaleDiv) - 320);
                     }
-                    video_->blitFrameScaled(frame, drawX, projY, dp.scaleDiv, dp.scaleDiv, fl, dp.shade, palOv);
+                    _video->blitFrameScaled(frame, drawX, projY, dp.scaleDiv, dp.scaleDiv, fl, dp.shade, palOv);
                 }
                 // Exact ANVIL.EXE 0x1ffe0..0x20021 & 0x20249..0x202a4: secondary overlay blit (NPC talking mouth / cloak)
                 if ((t.type == Thing::TYPE_NPC || t.type == Thing::TYPE_MONSTER) && t.param < level.monsters.size()) {
@@ -392,7 +392,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
                         if (const D3GR* ovGr = getD3GR(m.overlayResId)) {
                             if (m.overlayFrame < ovGr->numFrames() && ovGr->decodeFrame(m.overlayFrame, frame) && !frame.pixels.empty()) {
                                 const D3GRPalette* ovPal = (resFileNum(m.overlayResId) == 3 && ovGr->palette().present) ? &ovGr->palette() : nullptr;
-                                video_->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade, ovPal);
+                                _video->blitFrameScaled(frame, projX, projY, dp.scaleDiv, dp.scaleDiv, 0, dp.shade, ovPal);
                             }
                         }
                     }
@@ -404,7 +404,7 @@ void DungeonRenderer::drawFloorThings(const DungeonLevel& level, int cellX, int 
 }
 
 void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int primaryDir, int altDir, int turnPhase) {
-    if (!res_ || !video_) return;
+    if (!_res || !_video) return;
     primaryDir &= 3;
     altDir &= 3;
     turnPhase = std::clamp(turnPhase, 0, 2);
@@ -464,8 +464,8 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
                     if (const D3GR* gr = getD3GR(t.resId)) {
                         uint16_t dfi = static_cast<uint16_t>(pf - 36);
                         if (dfi < gr->numFrames() && gr->decodeFrame(dfi, df) && !df.pixels.empty()) {
-                            if (sx == 0x10000) video_->blitFrame(df, x, 0, fl, 7);
-                            else video_->blitFrameScaled(df, x, 0, sx, 0x10000, fl, 7);
+                            if (sx == 0x10000) _video->blitFrame(df, x, 0, fl, 7);
+                            else _video->blitFrameScaled(df, x, 0, sx, 0x10000, fl, 7);
                         }
                     }
                 }
@@ -478,8 +478,8 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
                 if (tFace == 0x0F || (tFace & 3) == wantFace) {
                     if (const D3GR* gr = getD3GR(t.resId)) {
                         if (pf < gr->numFrames() && gr->decodeFrame(pf, df) && !df.pixels.empty()) {
-                            if (sx == 0x10000) video_->blitFrame(df, x, 0, fl, 7);
-                            else video_->blitFrameScaled(df, x, 0, sx, 0x10000, fl, 7);
+                            if (sx == 0x10000) _video->blitFrame(df, x, 0, fl, 7);
+                            else _video->blitFrameScaled(df, x, 0, sx, 0x10000, fl, 7);
                         }
                     }
                 }
@@ -488,15 +488,15 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
     };
 
     // 1. Draw turn floor & ceiling (frame turnPhase + 4, 0x13da0)
-    video_->clear(0);
+    _video->clear(0);
     D3GRFrame frame;
     if (const D3GR* floorGr = getD3GR(baseRes + 3)) {
         uint16_t fi = static_cast<uint16_t>((turnPhase + 4 < floorGr->numFrames()) ? (turnPhase + 4) : 0);
-        if (floorGr->decodeFrame(fi, frame)) video_->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
+        if (floorGr->decodeFrame(fi, frame)) _video->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
     }
     if (const D3GR* ceilGr = getD3GR(baseRes + 2)) {
         uint16_t fi = static_cast<uint16_t>((turnPhase + 4 < ceilGr->numFrames()) ? (turnPhase + 4) : 0);
-        if (ceilGr->decodeFrame(fi, frame)) video_->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
+        if (ceilGr->decodeFrame(fi, frame)) _video->blitFrame(frame, 0, 0, Video::BLIT_OPAQUE, 7);
     }
 
     int ebp = turnPhase + 1; // Exact ANVIL.EXE 0x1461d: 1, 2, 3
@@ -524,8 +524,8 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
                 uint32_t wallRes = baseRes + (pw == 1 ? 1u : 0u);
                 if (const D3GR* wallGr = getD3GR(wallRes)) {
                     if (pf < wallGr->numFrames() && wallGr->decodeFrame(pf, frame)) {
-                        if (sx == 0x10000) video_->blitFrame(frame, x, 0, fl, 7);
-                        else if (sx > 0) video_->blitFrameScaled(frame, x, 0, sx, 0x10000, fl, 7);
+                        if (sx == 0x10000) _video->blitFrame(frame, x, 0, fl, 7);
+                        else if (sx > 0) _video->blitFrameScaled(frame, x, 0, sx, 0x10000, fl, 7);
                     }
                 }
             }
@@ -544,8 +544,8 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
                 uint32_t wallRes = baseRes + (sw == 1 ? 1u : 0u);
                 if (const D3GR* wallGr = getD3GR(wallRes)) {
                     if (sf < wallGr->numFrames() && wallGr->decodeFrame(sf, frame)) {
-                        if (sx == 0x10000) video_->blitFrame(frame, x, 0, fl, 7);
-                        else if (sx > 0) video_->blitFrameScaled(frame, x, 0, sx, 0x10000, fl, 7);
+                        if (sx == 0x10000) _video->blitFrame(frame, x, 0, fl, 7);
+                        else if (sx > 0) _video->blitFrameScaled(frame, x, 0, sx, 0x10000, fl, 7);
                     }
                 }
             }
@@ -571,7 +571,7 @@ void DungeonRenderer::renderTurnView(DungeonLevel& level, int px, int py, int pr
 }
 
 void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, int dir, int panX, int panY) {
-    if (!video_) return;
+    if (!_video) return;
     // Authentic DOSBox Automap (ANVIL.EXE 0x2ba0d..0x2c750, matching 11_automap.png!):
     // Left area (0..247) = 8x8 tiled RES.001[60] map sprites on RES.001[83] parchment.
     const D3GR* tiles = getD3GR(makeResId(1, 60));
@@ -586,7 +586,7 @@ void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, i
     int startX = px - cols / 2 + panX;
     int startY = py - rows / 2 + panY;
 
-    video_->setClip(0, 0, 248, 200);
+    _video->setClip(0, 0, 248, 200);
     for (int ry = 0; ry < rows; ++ry) {
         for (int rx = 0; rx < cols; ++rx) {
             int mx = (startX + rx) & 63;
@@ -598,9 +598,9 @@ void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, i
             int sy = ry * tileSz;
             uint16_t baseTile = (c == 0xFF || c == 0x02) ? 19 : 14; // 19=tan floor, 14=beveled brown wall
             if (tiles && tiles->decodeFrame(baseTile, fr)) {
-                video_->blitFrame(fr, sx - fr.xOffset, sy - fr.yOffset, 0, 7);
+                _video->blitFrame(fr, sx - fr.xOffset, sy - fr.yOffset, 0, 7);
             } else {
-                video_->fillRect(sx, sy, tileSz, tileSz, (c == 0xFF || c == 0x02) ? 10 : 1);
+                _video->fillRect(sx, sy, tileSz, tileSz, (c == 0xFF || c == 0x02) ? 10 : 1);
             }
 
             // Overlay doors, stairs, monsters, NPCs, chests/items using exact RES.001[60] icons
@@ -616,10 +616,10 @@ void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, i
                 else if (t.type == Thing::TYPE_NPC) iconFrame = 41;                         // NPC
                 else if (t.type == Thing::TYPE_PLATE) iconFrame = 24;                       // pressure plate
                 else if (t.type == Thing::TYPE_ITEM || t.type == Thing::TYPE_PROP || t.type == Thing::TYPE_CONTAINER) {
-                    video_->fillRect(sx + 2, sy + 2, 4, 4, 192); // bright magenta object dot (RES.001[25] idx 192, matching DOSBox 11_automap.png)
+                    _video->fillRect(sx + 2, sy + 2, 4, 4, 192); // bright magenta object dot (RES.001[25] idx 192, matching DOSBox 11_automap.png)
                 }
                 if (iconFrame >= 0 && tiles && tiles->decodeFrame(static_cast<uint16_t>(iconFrame), fr)) {
-                    video_->blitFrame(fr, sx - fr.xOffset, sy - fr.yOffset, 0, 7);
+                    _video->blitFrame(fr, sx - fr.xOffset, sy - fr.yOffset, 0, 7);
                 }
                 cur = t.next;
             }
@@ -632,40 +632,40 @@ void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, i
     if (psx >= 0 && psx < 248 && psy >= 0 && psy < 200) {
         static constexpr uint16_t DIR_ARROW[4] = {12, 13, 14, 15};
         if (side && side->decodeFrame(DIR_ARROW[dir & 3], fr)) {
-            video_->blitFrame(fr, psx + 1, psy + 1, 0, 7);
+            _video->blitFrame(fr, psx + 1, psy + 1, 0, 7);
         } else {
-            video_->fillRect(psx + 2, psy + 2, 4, 4, 60);
+            _video->fillRect(psx + 2, psy + 2, 4, 4, 60);
         }
     }
-    video_->resetClip();
+    _video->resetClip();
 
     // Right-hand Automap Sidebar: exact ANVIL.EXE 0x2bf6e..0x2bf81 blits RES.001[61] frame 25 at (248, 0)
     // (speckled crimson marble legend panel, gold frame, parchment title plaque, stone bevels, bottom toolbar).
     const D3GR* sideBg = getD3GR(makeResId(1, 61));
     if (sideBg && sideBg->numFrames() > 25 && sideBg->decodeFrame(25, fr)) {
-        video_->blitFrame(fr, 248, 0, 0, 7);
+        _video->blitFrame(fr, 248, 0, 0, 7);
     } else {
-        video_->fillRect(248, 0, 72, 200, 1);
+        _video->fillRect(248, 0, 72, 200, 1);
     }
     // Top-right return/character button + bottom toolbar icons from RES.001[59] (0x2bf9b)
     if (side) {
         if (side->numFrames() > 10 && side->decodeFrame(10, fr)) {
-            video_->blitFrame(fr, 0, 0, 0, 7);
+            _video->blitFrame(fr, 0, 0, 0, 7);
         }
     }
 
     // Level title banner from exact RES.000[508 + levelId * 2] at (x=256..312, y=33 & y=39, ANVIL.EXE 0x2c050..0x2c091)
-    if (res_) {
-        std::string l1 = res_->getString(static_cast<uint16_t>(508 + (level.levelId % 32) * 2));
-        std::string l2 = res_->getString(static_cast<uint16_t>(509 + (level.levelId % 32) * 2));
+    if (_res) {
+        std::string l1 = _res->getString(static_cast<uint16_t>(508 + (level.levelId % 32) * 2));
+        std::string l2 = _res->getString(static_cast<uint16_t>(509 + (level.levelId % 32) * 2));
         if (l1.empty()) l1 = "LEVEL " + std::to_string(level.levelId + 1);
         const D3GR* fTitle = fSmall ? fSmall : fOrange;
         if (fTitle) {
             if (l2.empty() || l2 == " ") {
-                video_->drawText(*fTitle, 284 - video_->measureText(*fTitle, l1) / 2, 36, l1, 7);
+                _video->drawText(*fTitle, 284 - _video->measureText(*fTitle, l1) / 2, 36, l1, 7);
             } else {
-                video_->drawText(*fTitle, 284 - video_->measureText(*fTitle, l1) / 2, 33, l1, 7);
-                video_->drawText(*fTitle, 284 - video_->measureText(*fTitle, l2) / 2, 39, l2, 7);
+                _video->drawText(*fTitle, 284 - _video->measureText(*fTitle, l1) / 2, 33, l1, 7);
+                _video->drawText(*fTitle, 284 - _video->measureText(*fTitle, l2) / 2, 39, l2, 7);
             }
         }
     }
@@ -686,12 +686,12 @@ void DungeonRenderer::renderAutomap(const DungeonLevel& level, int px, int py, i
     for (int i = 0; i < 9; ++i) {
         int ry = 50 + i * 10;
         if (LEGEND[i].icon >= 0 && tiles && tiles->decodeFrame(static_cast<uint16_t>(LEGEND[i].icon), fr)) {
-            video_->blitFrame(fr, 255 - fr.xOffset, ry - fr.yOffset, 0, 7);
+            _video->blitFrame(fr, 255 - fr.xOffset, ry - fr.yOffset, 0, 7);
         } else {
-            video_->fillRect(257, ry + 2, 4, 4, 192); // bright magenta (RES.001[25] idx 192)
+            _video->fillRect(257, ry + 2, 4, 4, 192); // bright magenta (RES.001[25] idx 192)
         }
         if (fSmall) {
-            video_->drawText(*fSmall, 265, ry, LEGEND[i].label, 7);
+            _video->drawText(*fSmall, 265, ry, LEGEND[i].label, 7);
         }
     }
 }

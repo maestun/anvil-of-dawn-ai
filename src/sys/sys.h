@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 // Platform-agnostic system abstraction layer for Anvil of Dawn.
@@ -7,7 +8,7 @@
 enum class SysKey : uint16_t {
     Unknown = 0,
     Up, Down, Left, Right,
-    W, A, S, D, Q, E, F, B, I, J, L, M, N, O, U,
+    W, A, S, D, Q, E, F, B, I, J, L, M, N, O, P, U,
     Space, Return, Escape, Tab, Backspace,
     Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
     LeftBracket, RightBracket,
@@ -67,3 +68,30 @@ bool sysMidiInit();
 void sysMidiShutdown();
 void sysMidiSend(uint8_t status, uint8_t d1, uint8_t d2);
 void sysMidiAllNotesOff();
+
+// Platform-agnostic File & Storage I/O abstraction.
+// Future backends may map these to ROM/cartridge buffers, console save slots, or virtual storage.
+struct SysFile;
+
+enum class SysSeekOrigin : uint8_t {
+    Set = 0,
+    Cur = 1,
+    End = 2
+};
+
+enum class SysFileMode : uint8_t {
+    Read = 0,
+    Write = 1
+};
+
+using SysDirCallback = void (*)(void* userdata, const char* fullPath, const char* fileName, uint64_t sizeBytes);
+
+SysFile* sysFileOpen(const char* path, SysFileMode mode);
+void     sysFileClose(SysFile* file);
+size_t   sysFileRead(SysFile* file, void* dst, size_t bytes);
+size_t   sysFileWrite(SysFile* file, const void* src, size_t bytes);
+bool     sysFileSeek(SysFile* file, int64_t offset, SysSeekOrigin origin);
+int64_t  sysFileTell(SysFile* file);
+bool     sysFileSize(const char* path, uint64_t& outSize);
+bool     sysDirEnsure(const char* dirPath);
+bool     sysDirEnumerateFiles(const char* dirPath, SysDirCallback callback, void* userdata);

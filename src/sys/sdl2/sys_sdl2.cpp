@@ -1,8 +1,11 @@
 #include "sys/sys.h"
 #include <SDL.h>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <string>
 
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
@@ -51,6 +54,7 @@ SysKey mapSdlKey(SDL_Keycode k) {
         case SDLK_m:            return SysKey::M;
         case SDLK_n:            return SysKey::N;
         case SDLK_o:            return SysKey::O;
+        case SDLK_p:            return SysKey::P;
         case SDLK_u:            return SysKey::U;
         case SDLK_SPACE:        return SysKey::Space;
         case SDLK_RETURN:       return SysKey::Return;
@@ -285,3 +289,87 @@ void sysMidiShutdown() {}
 void sysMidiSend(uint8_t, uint8_t, uint8_t) {}
 void sysMidiAllNotesOff() {}
 #endif
+
+// ============================================================================
+// File & Storage I/O backend (POSIX/Desktop filesystem)
+// ============================================================================
+
+struct SysFile {
+    FILE* handle = nullptr;
+};
+
+SysFile* sysFileOpen(const char* path, SysFileMode mode) {
+    if (!path) return nullptr;
+    if (mode == SysFileMode::Write) {
+        std::error_code ec;
+        std::filesystem::path parent = std::filesystem::path(path).parent_path();
+        if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    }
+    const char* fmode = (mode == SysFileMode::Write) ? "wb" : "rb";
+    FILE* fp = std::fopen(path, fmode);
+    if (!fp) return nullptr;
+    SysFile* sf = new SysFile();
+    sf->handle = fp;
+    return sf;
+}
+
+void sysFileClose(SysFile* file) {
+    if (!file) return;
+    if (file->handle) std::fclose(file->handle);
+    delete file;
+}
+
+size_t sysFileRead(SysFile* file, void* dst, size_t bytes) {
+    if (!file || !file->handle || !dst || bytes == 0) return 0;
+    return std::fread(dst, 1, bytes, file->handle);
+}
+
+size_t sysFileWrite(SysFile* file, const void* src, size_t bytes) {
+    if (!file || !file->handle || !src || bytes == 0) return 0;
+    return std::fwrite(src, 1, bytes, file->handle);
+}
+
+bool sysFileSeek(SysFile* file, int64_t offset, SysSeekOrigin origin) {
+    if (!file || !file->handle) return false;
+    int whence = SEEK_SET;
+    if (origin == SysSeekOrigin::Cur) whence = SEEK_CUR;
+    else if (origin == SysSeekOrigin::End) whence = SEEK_END;
+    return std::fseek(file->handle, static_cast<long>(offset), whence) == 0;
+}
+
+int64_t sysFileTell(SysFile* file) {
+    if (!file || !file->handle) return -1;
+    return static_cast<int64_t>(std::ftell(file->handle));
+}
+
+bool sysFileSize(const char* path, uint64_t& outSize) {
+    if (!path) return false;
+    std::error_code ec;
+    auto sz = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    outSize = static_cast<uint64_t>(sz);
+    return true;
+}
+
+bool sysDirEnsure(const char* dirPath) {
+    if (!dirPath) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(dirPath, ec);
+    return !ec;
+}
+
+bool sysDirEnumerateFiles(const char* dirPath, SysDirCallback callback, void* userdata) {
+    if (!dirPath || !callback) return false;
+    std::error_code ec;
+    std::filesystem::path dir(dirPath);
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return false;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.is_regular_file(ec)) {
+            std::string full = entry.path().string();
+            std::string name = entry.path().filename().string();
+            uint64_t sz = static_cast<uint64_t>(entry.file_size(ec));
+            if (!ec) callback(userdata, full.c_str(), name.c_str(), sz);
+        }
+    }
+    return true;
+}

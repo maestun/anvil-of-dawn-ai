@@ -128,6 +128,9 @@ private:
     std::string itemName(uint16_t itemId);
     std::string spellName(int bookIdx);
     static int rollDice(const char* diceStr);
+    void applyUiPalette();
+    const AnimScript& getOrLoadAnimScript(uint16_t scriptIdx);
+    static bool isChestProp(uint32_t resId);
     void addJournalEntry(int id);
     void initLevelNpcs();
     void updateNpcs(uint32_t nowMs);
@@ -144,6 +147,7 @@ private:
     bool loadGame(int slot);
     void loadOptions();
     void saveOptions();
+    bool exportAutomapToFile();
 
     // Mouse & cursor helpers
     int computeDungeonCursor() const;
@@ -176,89 +180,89 @@ private:
     void drawDialogueSubtitle(const D3GR& font, const std::string& text, int baseY);
     void renderCursor();
 
-    Vfs vfs_;
-    ResourceManager res_;
-    Video video_;
-    Audio audio_;
-    AnvilDat anvilDat_;
-    DungeonLevel level_;
-    std::unordered_map<int, DungeonLevel> levelCache_; // Persists visited floor states across stairs & overworld
-    DungeonRenderer renderer_;
-    DfaPlayer dfa_;
-    Loc loc_;
+    Vfs _vfs;
+    ResourceManager _res;
+    Video _video;
+    Audio _audio;
+    AnvilDat _anvilDat;
+    DungeonLevel _level;
+    std::unordered_map<int, DungeonLevel> _levelCache; // Persists visited floor states across stairs & overworld
+    DungeonRenderer _renderer;
+    DfaPlayer _dfa;
+    Loc _loc;
 
-    ScriptHost scriptHost_;
-    LevelTriggerVM triggerVm_;
-    EncounterVM encounterVm_;
-    std::unordered_map<uint16_t, AnimScript> animScripts_;
+    ScriptHost _scriptHost;
+    LevelTriggerVM _triggerVm;
+    EncounterVM _encounterVm;
+    std::unordered_map<uint16_t, AnimScript> _animScripts;
 
-    D3GR fontSmall_;    // RES.001[2]  (4x6 white shadowed — UI labels, automap legend)
-    D3GR fontLarge_;    // RES.001[0]  (12x10 gold Gothic — dialogue active, titles)
-    D3GR fontBlue_;     // RES.001[1]  (12x10 blue Gothic — dialogue visited)
-    D3GR fontJournal_;   // RES.001[5]  (7x7 sepia handwritten — quest journal)
-    D3GR fontSpellbook_; // RES.001[224] (Spellbook tome script, ANVIL.EXE 0x31ebf)
-    D3GR fontOrange_;   // RES.001[6]  (5x7 orange shadowed — automap title)
-    D3GR fontGold_;     // RES.001[32] (12x10 cream/gold Gothic — hero name, detail headers)
-    D3GR fontWhite_;    // RES.001[33] (12x10 white Gothic — detail stat labels)
-    D3GR fontSaveNormal_; // RES.001[199] (Save/Load unselected slot font, ANVIL.EXE 0x3aa6e)
-    D3GR fontSaveSel_;    // RES.001[200] (Save/Load selected slot font, ANVIL.EXE 0x3aa67)
-    D3GR fontScroll_;     // RES.001[5]   (Scroll Reader handwritten font, ANVIL.EXE 0x3283f)
-    D3GR fontPlaque_;     // RES.001[227] (Plaque Reader font, ANVIL.EXE 0x32ad7)
-    D3GR fontSubtitle_;   // RES.001[226] (DFA subtitles)
-    D3GR cursorGr_;
-    D3GRFrame cursorFrame_;
-    D3GRHotspot cursorHotspot_;
+    D3GR _fontSmall;    // RES.001[2]  (4x6 white shadowed — UI labels, automap legend)
+    D3GR _fontLarge;    // RES.001[0]  (12x10 gold Gothic — dialogue active, titles)
+    D3GR _fontBlue;     // RES.001[1]  (12x10 blue Gothic — dialogue visited)
+    D3GR _fontJournal;   // RES.001[5]  (7x7 sepia handwritten — quest journal)
+    D3GR _fontSpellbook; // RES.001[224] (Spellbook tome script, ANVIL.EXE 0x31ebf)
+    D3GR _fontOrange;   // RES.001[6]  (5x7 orange shadowed — automap title)
+    D3GR _fontGold;     // RES.001[32] (12x10 cream/gold Gothic — hero name, detail headers)
+    D3GR _fontWhite;    // RES.001[33] (12x10 white Gothic — detail stat labels)
+    D3GR _fontSaveNormal; // RES.001[199] (Save/Load unselected slot font, ANVIL.EXE 0x3aa6e)
+    D3GR _fontSaveSel;    // RES.001[200] (Save/Load selected slot font, ANVIL.EXE 0x3aa67)
+    D3GR _fontScroll;     // RES.001[5]   (Scroll Reader handwritten font, ANVIL.EXE 0x3283f)
+    D3GR _fontPlaque;     // RES.001[227] (Plaque Reader font, ANVIL.EXE 0x32ad7)
+    D3GR _fontSubtitle;   // RES.001[226] (DFA subtitles)
+    D3GR _cursorGr;
+    D3GRFrame _cursorFrame;
+    D3GRHotspot _cursorHotspot;
 
-    bool running_ = false;
-    GameMode mode_ = GameMode::TitleMenu;
-    GameMode cutsceneNextMode_ = GameMode::TitleMenu;
-    std::vector<std::string> cutsceneQueue_;
-    size_t cutsceneIdx_ = 0;
-    uint32_t dfaStartTick_ = 0;
+    bool _running = false;
+    GameMode _mode = GameMode::TitleMenu;
+    GameMode _cutsceneNextMode = GameMode::TitleMenu;
+    std::vector<std::string> _cutsceneQueue;
+    size_t _cutsceneIdx = 0;
+    uint32_t _dfaStartTick = 0;
 
-    PlayerState player_;
-    int titleSelection_ = 0;
-    int heroHover_ = 2;
-    int heroSelected_ = -1;
-    bool heroDetailOpen_ = false;
-    bool heroCustomizeMode_ = false;
-    std::string heroCustomName_;
-    std::array<int, 4> heroCustomStats_ = {8, 7, 4, 1};
-    std::array<int, 4> heroBaseStats_ = {5, 4, 2, 1};
-    int heroBonusPoints_ = 0;
-    bool heroAnimActive_ = false;
-    int heroAnimFrame_ = 0;
-    uint32_t heroAnimTimerMs_ = 0;
-    int levelUpCursor_ = 0;
-    int invTab_ = 0; // 0=Attributes, 1=Weapons, 2=Armor, 3=Active Magics, 4=Afflictions, 5=Weight
-    int16_t heldItem_ = -1; // Cursor-held inventory item (ANVIL.EXE RES.001[204] click-to-hold behaviour)
-    int16_t openContainerId_ = -1; // Open pouch/chest itemId (0x73..0x78) in right-hand container pane
-    std::string invInfoText_; // Examine / HP-SP info displayed in Inventory parchment bar
+    PlayerState _player;
+    int _titleSelection = 0;
+    int _heroHover = 2;
+    int _heroSelected = -1;
+    bool _heroDetailOpen = false;
+    bool _heroCustomizeMode = false;
+    std::string _heroCustomName;
+    std::array<int, 4> _heroCustomStats = {8, 7, 4, 1};
+    std::array<int, 4> _heroBaseStats = {5, 4, 2, 1};
+    int _heroBonusPoints = 0;
+    bool _heroAnimActive = false;
+    int _heroAnimFrame = 0;
+    uint32_t _heroAnimTimerMs = 0;
+    int _levelUpCursor = 0;
+    int _invTab = 0; // 0=Attributes, 1=Weapons, 2=Armor, 3=Active Magics, 4=Afflictions, 5=Weight
+    int16_t _heldItem = -1; // Cursor-held inventory item (ANVIL.EXE RES.001[204] click-to-hold behaviour)
+    int16_t _openContainerId = -1; // Open pouch/chest itemId (0x73..0x78) in right-hand container pane
+    std::string _invInfoText; // Examine / HP-SP info displayed in Inventory parchment bar
     // Scroll / Plaque Reader state (ANVIL.EXE 0x325b8..0x32ad0)
-    std::string scrollReaderText_;
-    int scrollReaderIllustFrame_ = -1; // 0..13 for RES.001[223] spell scroll illustration, -1 = none
-    bool scrollReaderIsPlaque_ = false;
-    GameMode scrollReaderReturnMode_ = GameMode::Inventory;
-    int journalPage_ = 0; // Current page in Quest Journal (ANVIL.EXE byte [0x78439])
+    std::string _scrollReaderText;
+    int _scrollReaderIllustFrame = -1; // 0..13 for RES.001[223] spell scroll illustration, -1 = none
+    bool _scrollReaderIsPlaque = false;
+    GameMode _scrollReaderReturnMode = GameMode::Inventory;
+    int _journalPage = 0; // Current page in Quest Journal (ANVIL.EXE byte [0x78439])
     // Authentic ANVIL.EXE 0x812ec..0x812f2 Options state (RES.001[201] / RES.001[219])
-    uint32_t optFlags_ = 0x08 | 0x10 | 0x20 | 0x40 | 0x80; // Hands, Spells, Automap, Voices, Subtitles ON
-    int optVolume_ = 64;     // 0..80 (ANVIL.EXE 0x812f0)
-    int optBalance_ = 0;     // -40..+40 (ANVIL.EXE 0x812f1)
-    int optBrightness_ = 0;  // -40..+40 (ANVIL.EXE 0x812f2)
-    int optDragSlider_ = 0;  // 0=none, 1=volume, 2=balance, 3=brightness
-    int saveSelected_ = 0;   // 0..9 Save/Load highlighted slot (ANVIL.EXE [0x82a85])
-    int saveScroll_ = 0;     // 0..5 Save/Load scroll offset (ANVIL.EXE [0x82a83])
-    bool saveLoadFromTitle_ = false;
+    uint32_t _optFlags = 0x08 | 0x10 | 0x20 | 0x40 | 0x80; // Hands, Spells, Automap, Voices, Subtitles ON
+    int _optVolume = 64;     // 0..80 (ANVIL.EXE 0x812f0)
+    int _optBalance = 0;     // -40..+40 (ANVIL.EXE 0x812f1)
+    int _optBrightness = 0;  // -40..+40 (ANVIL.EXE 0x812f2)
+    int _optDragSlider = 0;  // 0=none, 1=volume, 2=balance, 3=brightness
+    int _saveSelected = 0;   // 0..9 Save/Load highlighted slot (ANVIL.EXE [0x82a85])
+    int _saveScroll = 0;     // 0..5 Save/Load scroll offset (ANVIL.EXE [0x82a83])
+    bool _saveLoadFromTitle = false;
     // Automap drag-panning state (ANVIL.EXE RES.001[208])
-    int automapPanX_ = 0;
-    int automapPanY_ = 0;
-    bool automapDragging_ = false;
-    int automapDragStartX_ = 0;
-    int automapDragStartY_ = 0;
-    int automapDragOrigPanX_ = 0;
-    int automapDragOrigPanY_ = 0;
-    bool automapEditingNote_ = false;
-    std::string automapNoteDraft_;
+    int _automapPanX = 0;
+    int _automapPanY = 0;
+    bool _automapDragging = false;
+    int _automapDragStartX = 0;
+    int _automapDragStartY = 0;
+    int _automapDragOrigPanX = 0;
+    int _automapDragOrigPanY = 0;
+    bool _automapEditingNote = false;
+    std::string _automapNoteDraft;
     struct ActiveProjectile {
         int thingIdx = -1;
         int x = 0, y = 0, dir = 0;
@@ -269,60 +273,60 @@ private:
         uint32_t accumMs = 0;
         std::string spellName;
     };
-    std::vector<ActiveProjectile> projectiles_;
+    std::vector<ActiveProjectile> _projectiles;
 
-    uint32_t doorAnimAccumMs_ = 0;
-    int exertionPoints_ = 0;       // Exact ANVIL.EXE [0x78513] exertion/fatigue points
-    uint32_t exertionDecayMs_ = 0; // Exact ANVIL.EXE [0x78517] countdown before exertion recovers
-    uint32_t toastTimerMs_ = 0;
+    uint32_t _doorAnimAccumMs = 0;
+    int _exertionPoints = 0;       // Exact ANVIL.EXE [0x78513] exertion/fatigue points
+    uint32_t _exertionDecayMs = 0; // Exact ANVIL.EXE [0x78517] countdown before exertion recovers
+    uint32_t _toastTimerMs = 0;
     struct DialogueLine {
         std::string text;
         bool isPlayer = false;
         int voiceIdx = -1;
     };
-    std::deque<DialogueLine> dialogueQueue_;
-    std::string dialogueNpcText_;      // ANVIL.EXE [0x817a0] (Blue RES.001[1] at y=vars[0x67]=20)
-    std::string dialoguePlayerText_;   // ANVIL.EXE [0x81798] (Gold RES.001[0] at y=178)
-    bool dialogueSpeaking_ = false;
-    bool dialogueCurrentIsPlayer_ = false;
-    bool dialoguePendingExit_ = false;
-    uint32_t dialogueLineTimerMs_ = 0;
-    uint32_t dialogueLineMinMs_ = 0;
-    std::string dialogueSlidingTopic_; // ANVIL.EXE [0x817a6] selected topic sliding up to y=37
-    int dialogueSlideY_ = 37;
-    uint32_t dialogueSlideAccumMs_ = 0;
+    std::deque<DialogueLine> _dialogueQueue;
+    std::string _dialogueNpcText;      // ANVIL.EXE [0x817a0] (Blue RES.001[1] at y=vars[0x67]=20)
+    std::string _dialoguePlayerText;   // ANVIL.EXE [0x81798] (Gold RES.001[0] at y=178)
+    bool _dialogueSpeaking = false;
+    bool _dialogueCurrentIsPlayer = false;
+    bool _dialoguePendingExit = false;
+    uint32_t _dialogueLineTimerMs = 0;
+    uint32_t _dialogueLineMinMs = 0;
+    std::string _dialogueSlidingTopic; // ANVIL.EXE [0x817a6] selected topic sliding up to y=37
+    int _dialogueSlideY = 37;
+    uint32_t _dialogueSlideAccumMs = 0;
 
     // Smooth step transition
-    bool stepping_ = false;
-    bool stepBack_ = false;
-    int stepPhase_ = 0;
-    uint32_t stepTimerMs_ = 0;
-    int stepDestX_ = 0, stepDestY_ = 0;
+    bool _stepping = false;
+    bool _stepBack = false;
+    int _stepPhase = 0;
+    uint32_t _stepTimerMs = 0;
+    int _stepDestX = 0, _stepDestY = 0;
 
     // Smooth 90-degree turn transition (ANVIL.EXE 0x16d50 + 0x14614)
-    bool turning_ = false;
-    int turnPrimaryDir_ = 0;
-    int turnAltDir_ = 0;
-    int turnStepIdx_ = 0; // 0..2
-    int turnPhases_[3] = {0, 1, 2};
-    int turnFinalDir_ = 0;
-    uint32_t turnTimerMs_ = 0;
+    bool _turning = false;
+    int _turnPrimaryDir = 0;
+    int _turnAltDir = 0;
+    int _turnStepIdx = 0; // 0..2
+    int _turnPhases[3] = {0, 1, 2};
+    int _turnFinalDir = 0;
+    uint32_t _turnTimerMs = 0;
 
     // Pending overworld destination after travel DFA finishes
-    int pendingOutsideNode_ = -1;
-    int pendingOutsideHeading_ = -1;
-    int pendingDungeonLvl_ = -1;
-    int pendingDungeonX_ = 0, pendingDungeonY_ = 0, pendingDungeonDir_ = 0;
+    int _pendingOutsideNode = -1;
+    int _pendingOutsideHeading = -1;
+    int _pendingDungeonLvl = -1;
+    int _pendingDungeonX = 0, _pendingDungeonY = 0, _pendingDungeonDir = 0;
 
-    uint32_t attackFlashMs_ = 0;
-    bool swingActive_ = false;
-    bool swingImpactDone_ = false;
-    uint32_t swingResId_ = 0;
-    uint16_t swingFrame_ = 0;
-    uint16_t swingNumFrames_ = 0;
-    uint32_t swingTimerMs_ = 0;
-    uint32_t hurtFlashMs_ = 0;
+    uint32_t _attackFlashMs = 0;
+    bool _swingActive = false;
+    bool _swingImpactDone = false;
+    uint32_t _swingResId = 0;
+    uint16_t _swingFrame = 0;
+    uint16_t _swingNumFrames = 0;
+    uint32_t _swingTimerMs = 0;
+    uint32_t _hurtFlashMs = 0;
 
-    int mouseX_ = 160, mouseY_ = 100;
-    std::deque<std::string> log_;
+    int _mouseX = 160, _mouseY = 100;
+    std::deque<std::string> _log;
 };

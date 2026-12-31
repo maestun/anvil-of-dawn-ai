@@ -1,22 +1,13 @@
 #include "level.h"
+#include "binary_io.h"
+#include "constants.h"
 #include "rpg_tables.h"
 #include <cstdlib>
 #include <cstring>
 
-static uint16_t u16le(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | (static_cast<uint16_t>(p[1]) << 8);
-}
-
-static int16_t s16le(const uint8_t* p) {
-    return static_cast<int16_t>(u16le(p));
-}
-
-static uint32_t u32le(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
+using binio::u16le;
+using binio::s16le;
+using binio::u32le;
 
 int DungeonLevel::allocThing() {
     for (int i = 0; i < MAX_THINGS; ++i) {
@@ -40,8 +31,8 @@ void DungeonLevel::linkThing(int idx, int x, int y) {
 
 void DungeonLevel::unlinkThing(int idx) {
     if (idx < 0 || idx >= MAX_THINGS) return;
-    int x = things[idx].x & 63;
-    int y = things[idx].y & 63;
+    int x = things[idx].x & aod::MAP_MASK;
+    int y = things[idx].y & aod::MAP_MASK;
     int cellIdx = (y << 6) | x;
     uint16_t* cur = &cellThingHead[cellIdx];
     while (*cur != 0xFFFF) {
@@ -101,7 +92,7 @@ bool DungeonLevel::isWalkable(int x, int y) const {
 
 int DungeonLevel::calcCellWeight(int x, int y, int playerX, int playerY) const {
     int total = 0;
-    if ((x & 63) == (playerX & 63) && (y & 63) == (playerY & 63)) {
+    if ((x & aod::MAP_MASK) == (playerX & aod::MAP_MASK) && (y & aod::MAP_MASK) == (playerY & aod::MAP_MASK)) {
         total += 100;
     }
     uint16_t cur = headAt(x, y);
@@ -218,7 +209,7 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
             }
             case 5: { // NPC
                 t.type = Thing::TYPE_NPC;
-                t.resId = makeResId(3, static_cast<uint16_t>(param + 0x32));
+                t.resId = makeResId(aod::RES_SPRITES, static_cast<uint16_t>(param + aod::NPC_RES_BASE));
                 MonsterInstance m;
                 m.active = true;
                 m.thingIdx = static_cast<uint16_t>(tidx);
@@ -231,7 +222,7 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
             }
             case 6: // Static prop
                 t.type = Thing::TYPE_PROP;
-                t.resId = makeResId(3, static_cast<uint16_t>(0x6D + (param & 0xFF)));
+                t.resId = makeResId(aod::RES_SPRITES, static_cast<uint16_t>(aod::PROP_RES_BASE + (param & 0xFF)));
                 t.aux = static_cast<int8_t>(param >> 8);
                 lastMonsterIdx = -1;
                 break;
@@ -242,7 +233,7 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
                 break;
             case 20: // Item on floor
                 t.type = Thing::TYPE_ITEM;
-                t.resId = makeResId(6, static_cast<uint16_t>(0x011D + param));
+                t.resId = makeResId(aod::RES_ITEMS, static_cast<uint16_t>(aod::ITEM_RES_BASE + param));
                 break;
             default:
                 t.type = Thing::TYPE_FREE;
@@ -325,8 +316,8 @@ bool DungeonLevel::load(const Vfs& vfs, int lid) {
                 t.state = (flags & 0x02) ? 0 : 1; // closed double doors when visible flag bit 1 is set
                 // Determine passage orientation for ANVIL.EXE 0x200be..0x20108 front (0..4) vs side (5..9) frames:
                 // 0 = N/S passage (walls on W/E), 1 = E/W passage (walls on N/S).
-                bool wallNS = (cell(x, (y - 1) & 63) <= 1) || (cell(x, (y + 1) & 63) <= 1);
-                bool wallEW = (cell((x - 1) & 63, y) <= 1) || (cell((x + 1) & 63, y) <= 1);
+                bool wallNS = (cell(x, (y - 1) & aod::MAP_MASK) <= 1) || (cell(x, (y + 1) & aod::MAP_MASK) <= 1);
+                bool wallEW = (cell((x - 1) & aod::MAP_MASK, y) <= 1) || (cell((x + 1) & aod::MAP_MASK, y) <= 1);
                 t.aux = (wallNS && !wallEW) ? 1 : 0;
                 break;
             }

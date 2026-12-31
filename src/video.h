@@ -21,15 +21,15 @@ public:
     void shutdown();
 
     // Framebuffer access (320x200 indexed 8-bit)
-    uint8_t* fb() { return fb_; }
-    const uint8_t* fb() const { return fb_; }
-    uint32_t* rgbOverlay() { return rgbOverlay_; }
-    const uint32_t* rgbOverlay() const { return rgbOverlay_; }
-    bool hasRgbOverlay() const { return hasRgbOverlay_; }
-    void setHasRgbOverlay(bool v) { hasRgbOverlay_ = v; }
+    uint8_t* fb() { return _fb; }
+    const uint8_t* fb() const { return _fb; }
+    uint32_t* rgbOverlay() { return _rgbOverlay; }
+    const uint32_t* rgbOverlay() const { return _rgbOverlay; }
+    bool hasRgbOverlay() const { return _hasRgbOverlay; }
+    void setHasRgbOverlay(bool v) { _hasRgbOverlay = v; }
     void clearRgbOverlay();
     void setRgbPixel(int x, int y, uint32_t rgba);
-    const uint8_t* palette() const { return activePal_; }
+    const uint8_t* palette() const { return _activePal; }
     void clear(uint8_t color = 0);
     void setClip(int x1, int y1, int x2, int y2);
     void resetClip();
@@ -66,19 +66,19 @@ private:
     void applyBrightness();
     uint8_t findNearestL1(int r, int g, int b, int startIdx, int endIdx) const;
 
-    bool initialized_ = false;
+    bool _initialized = false;
 
-    uint8_t fb_[SCREEN_W * SCREEN_H] = {};
-    uint32_t rgba_[SCREEN_W * SCREEN_H] = {};
-    uint32_t rgbOverlay_[SCREEN_W * SCREEN_H] = {};
-    bool hasRgbOverlay_ = false;
+    uint8_t _fb[SCREEN_W * SCREEN_H] = {};
+    uint32_t _rgba[SCREEN_W * SCREEN_H] = {};
+    uint32_t _rgbOverlay[SCREEN_W * SCREEN_H] = {};
+    bool _hasRgbOverlay = false;
 
-    uint8_t basePal_[256 * 3] = {};   // 6-bit VGA (0..63)
-    uint8_t activePal_[256 * 3] = {}; // After brightness/gamma (0..63)
-    mutable uint8_t shade_[13][256] = {};
-    mutable bool shadeDirty_ = true;
-    uint8_t fogIdx_ = 0;
-    int8_t brightness_ = 0;
+    uint8_t _basePal[256 * 3] = {};   // 6-bit VGA (0..63)
+    uint8_t _activePal[256 * 3] = {}; // After brightness/gamma (0..63)
+    mutable uint8_t _shade[13][256] = {};
+    mutable bool _shadeDirty = true;
+    uint8_t _fogIdx = 0;
+    int8_t _brightness = 0;
 
-    int clipX1_ = 0, clipY1_ = 0, clipX2_ = SCREEN_W, clipY2_ = SCREEN_H;
+    int _clipX1 = 0, _clipY1 = 0, _clipX2 = SCREEN_W, _clipY2 = SCREEN_H;
 };

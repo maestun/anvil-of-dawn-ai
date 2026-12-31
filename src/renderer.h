@@ -31,14 +31,14 @@ private:
                          int turnPhaseShift = 0);
     int getWallFrameWidth(uint32_t wallResId, int frameIdx);
 
-    ResourceManager* res_ = nullptr;
-    Video* video_ = nullptr;
-    std::unordered_map<uint32_t, D3GR> d3grCache_;
+    ResourceManager* _res = nullptr;
+    Video* _video = nullptr;
+    std::unordered_map<uint32_t, D3GR> _d3grCache;
 
     // Frustum working buffers
-    int cellX_[21] = {};
-    int cellY_[21] = {};
-    bool cellVisible_[21] = {};
-    uint8_t slotWall_[29] = {};
-    int slotCellIdx_[29] = {};
+    int _cellX[21] = {};
+    int _cellY[21] = {};
+    bool _cellVisible[21] = {};
+    uint8_t _slotWall[29] = {};
+    int _slotCellIdx[29] = {};
 };

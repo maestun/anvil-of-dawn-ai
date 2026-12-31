@@ -1,129 +1,124 @@
 #include "vfs.h"
+#include "binary_io.h"
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <filesystem>
 
-namespace fs = std::filesystem;
+using binio::u32le;
 
-static std::string toUpper(std::string s) {
+namespace {
+
+std::string toUpper(std::string s) {
     for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return s;
 }
 
-static uint32_t readU32LE(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-           (static_cast<uint32_t>(p[1]) << 8) |
-           (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
+std::string baseName(const std::string& path) {
+    size_t pos = path.find_last_of("/\\");
+    return (pos == std::string::npos) ? path : path.substr(pos + 1);
 }
 
+void onLocalFileFound(void* userdata, const char* fullPath, const char* fileName, uint64_t /*sizeBytes*/) {
+    auto* map = static_cast<std::unordered_map<std::string, std::string>*>(userdata);
+    (*map)[toUpper(fileName)] = fullPath;
+}
+
+} // namespace
+
 Vfs::~Vfs() {
-    if (isoFile_) {
-        std::fclose(isoFile_);
-        isoFile_ = nullptr;
+    if (_isoFile) {
+        sysFileClose(_isoFile);
+        _isoFile = nullptr;
     }
 }
 
 bool Vfs::init(const std::string& dataDir) {
-    dataDir_ = dataDir;
-    localFiles_.clear();
-    isoFiles_.clear();
+    _dataDir = dataDir;
+    _localFiles.clear();
+    _isoFiles.clear();
+    if (_isoFile) {
+        sysFileClose(_isoFile);
+        _isoFile = nullptr;
+    }
 
     // Index local files: data/ first, then data/DATA/ (DATA/ takes priority over root)
-    auto scanDir = [&](const fs::path& dir) {
-        std::error_code ec;
-        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return;
-        for (const auto& entry : fs::directory_iterator(dir, ec)) {
-            if (entry.is_regular_file(ec)) {
-                std::string name = toUpper(entry.path().filename().string());
-                localFiles_[name] = entry.path().string();
-            }
-        }
-    };
-
-    scanDir(fs::path(dataDir));
-    scanDir(fs::path(dataDir) / "DATA");
-    scanDir(fs::path(dataDir) / "data");
+    sysDirEnumerateFiles(dataDir.c_str(), onLocalFileFound, &_localFiles);
+    sysDirEnumerateFiles((dataDir + "/DATA").c_str(), onLocalFileFound, &_localFiles);
+    sysDirEnumerateFiles((dataDir + "/data").c_str(), onLocalFileFound, &_localFiles);
 
     // Look for Anvil.dat ISO image
-    auto it = localFiles_.find("ANVIL.DAT");
-    if (it != localFiles_.end()) {
+    auto it = _localFiles.find("ANVIL.DAT");
+    if (it != _localFiles.end()) {
         // Check if it's an ISO 9660 image (CD001 at sector 16, offset 0x8001)
-        FILE* f = std::fopen(it->second.c_str(), "rb");
+        SysFile* f = sysFileOpen(it->second.c_str(), SysFileMode::Read);
         if (f) {
             uint8_t sig[5] = {};
-            if (std::fseek(f, 16 * 2048 + 1, SEEK_SET) == 0 && std::fread(sig, 1, 5, f) == 5 &&
+            if (sysFileSeek(f, 16LL * 2048LL + 1, SysSeekOrigin::Set) &&
+                sysFileRead(f, sig, 5) == 5 &&
                 std::memcmp(sig, "CD001", 5) == 0) {
-                std::fclose(f);
-                // Remove ANVIL.DAT from localFiles_ so ANVIL/DATA/ANVIL.DAT inside the ISO is used!
+                sysFileClose(f);
+                // Remove ANVIL.DAT from _localFiles so ANVIL/DATA/ANVIL.DAT inside the ISO is used
                 std::string iso = it->second;
-                localFiles_.erase(it);
+                _localFiles.erase(it);
                 indexIso(iso);
             } else {
-                std::fclose(f);
+                sysFileClose(f);
             }
         }
     }
 
-    return !localFiles_.empty() || !isoFiles_.empty();
+    return !_localFiles.empty() || !_isoFiles.empty();
 }
 
 bool Vfs::indexIso(const std::string& isoPath) {
-    isoPath_ = isoPath;
-    isoFile_ = std::fopen(isoPath.c_str(), "rb");
-    if (!isoFile_) return false;
+    _isoPath = isoPath;
+    _isoFile = sysFileOpen(isoPath.c_str(), SysFileMode::Read);
+    if (!_isoFile) return false;
 
     uint8_t pvd[2048];
-    if (std::fseek(isoFile_, 16 * 2048, SEEK_SET) != 0) return false;
-    if (std::fread(pvd, 1, 2048, isoFile_) != 2048) return false;
+    if (!sysFileSeek(_isoFile, 16LL * 2048LL, SysSeekOrigin::Set)) return false;
+    if (sysFileRead(_isoFile, pvd, sizeof(pvd)) != sizeof(pvd)) return false;
     if (pvd[0] != 1 || std::memcmp(pvd + 1, "CD001", 5) != 0) return false;
 
     // Root directory record is at offset 156 in Primary Volume Descriptor
     const uint8_t* root = pvd + 156;
-    uint32_t rootLba = readU32LE(root + 2);
-    uint32_t rootSize = readU32LE(root + 10);
+    uint32_t rootLba = u32le(root + 2);
+    uint32_t rootSize = u32le(root + 10);
     parseIsoDir(rootLba, rootSize, "");
     return true;
 }
 
 void Vfs::parseIsoDir(uint32_t lba, uint32_t size, const std::string& prefix) {
-    if (!isoFile_ || size == 0) return;
+    if (!_isoFile || size == 0) return;
     std::vector<uint8_t> buf(size);
-    if (std::fseek(isoFile_, static_cast<long>(static_cast<uint64_t>(lba) * 2048ULL), SEEK_SET) != 0) return;
-    if (std::fread(buf.data(), 1, size, isoFile_) != size) return;
+    if (!sysFileSeek(_isoFile, static_cast<int64_t>(static_cast<uint64_t>(lba) * 2048ULL), SysSeekOrigin::Set)) return;
+    if (sysFileRead(_isoFile, buf.data(), size) != size) return;
 
     size_t pos = 0;
     while (pos < size) {
         uint8_t recLen = buf[pos];
         if (recLen == 0) {
-            // Advance to next 2048-byte sector boundary
             pos = ((pos / 2048) + 1) * 2048;
             continue;
         }
         if (pos + recLen > size) break;
 
-        uint32_t extLba = readU32LE(buf.data() + pos + 2);
-        uint32_t extSize = readU32LE(buf.data() + pos + 10);
+        uint32_t extLba = u32le(buf.data() + pos + 2);
+        uint32_t extSize = u32le(buf.data() + pos + 10);
         uint8_t flags = buf[pos + 25];
         uint8_t idLen = buf[pos + 32];
         if (idLen > 0 && pos + 33 + idLen <= size) {
-            // Skip '.' (0x00) and '..' (0x01)
             if (!(idLen == 1 && (buf[pos + 33] == 0 || buf[pos + 33] == 1))) {
                 std::string name(reinterpret_cast<const char*>(buf.data() + pos + 33), idLen);
-                // Strip ISO version suffix ";1"
                 auto semi = name.find(';');
                 if (semi != std::string::npos) name.resize(semi);
-                // Strip trailing dot if no extension
                 if (!name.empty() && name.back() == '.') name.pop_back();
                 std::string upName = toUpper(name);
                 if (flags & 0x02) {
-                    // Directory
                     parseIsoDir(extLba, extSize, prefix.empty() ? upName : (prefix + "/" + upName));
                 } else {
-                    // Prefer ANVIL/DATA/ files over root duplicates
-                    if (prefix == "ANVIL/DATA" || isoFiles_.find(upName) == isoFiles_.end()) {
-                        isoFiles_[upName] = IsoEntry{extLba, extSize};
+                    if (prefix == "ANVIL/DATA" || _isoFiles.find(upName) == _isoFiles.end()) {
+                        _isoFiles[upName] = IsoEntry{extLba, extSize};
                     }
                 }
             }
@@ -133,8 +128,8 @@ void Vfs::parseIsoDir(uint32_t lba, uint32_t size, const std::string& prefix) {
 }
 
 bool Vfs::findLocalPath(const std::string& upperName, std::string& outPath) const {
-    auto it = localFiles_.find(upperName);
-    if (it != localFiles_.end()) {
+    auto it = _localFiles.find(upperName);
+    if (it != _localFiles.end()) {
         outPath = it->second;
         return true;
     }
@@ -142,20 +137,18 @@ bool Vfs::findLocalPath(const std::string& upperName, std::string& outPath) cons
 }
 
 bool Vfs::exists(const std::string& filename) const {
-    std::string up = toUpper(fs::path(filename).filename().string());
-    return localFiles_.count(up) > 0 || isoFiles_.count(up) > 0;
+    std::string up = toUpper(baseName(filename));
+    return _localFiles.count(up) > 0 || _isoFiles.count(up) > 0;
 }
 
 bool Vfs::getFileSize(const std::string& filename, uint64_t& outSize) const {
-    std::string up = toUpper(fs::path(filename).filename().string());
+    std::string up = toUpper(baseName(filename));
     std::string localPath;
     if (findLocalPath(up, localPath)) {
-        std::error_code ec;
-        outSize = fs::file_size(localPath, ec);
-        return !ec;
+        return sysFileSize(localPath.c_str(), outSize);
     }
-    auto it = isoFiles_.find(up);
-    if (it != isoFiles_.end()) {
+    auto it = _isoFiles.find(up);
+    if (it != _isoFiles.end()) {
         outSize = it->second.size;
         return true;
     }
@@ -171,22 +164,22 @@ bool Vfs::readFile(const std::string& filename, std::vector<uint8_t>& out) const
 }
 
 bool Vfs::readFileSlice(const std::string& filename, uint64_t offset, size_t len, uint8_t* dst) const {
-    std::string up = toUpper(fs::path(filename).filename().string());
+    std::string up = toUpper(baseName(filename));
     std::string localPath;
     if (findLocalPath(up, localPath)) {
-        FILE* f = std::fopen(localPath.c_str(), "rb");
+        SysFile* f = sysFileOpen(localPath.c_str(), SysFileMode::Read);
         if (!f) return false;
-        bool ok = (std::fseek(f, static_cast<long>(offset), SEEK_SET) == 0) &&
-                  (std::fread(dst, 1, len, f) == len);
-        std::fclose(f);
+        bool ok = sysFileSeek(f, static_cast<int64_t>(offset), SysSeekOrigin::Set) &&
+                  (sysFileRead(f, dst, len) == len);
+        sysFileClose(f);
         return ok;
     }
-    auto it = isoFiles_.find(up);
-    if (it != isoFiles_.end() && isoFile_) {
+    auto it = _isoFiles.find(up);
+    if (it != _isoFiles.end() && _isoFile) {
         if (offset + len > it->second.size) return false;
-        uint64_t absOff = static_cast<uint64_t>(it->second.lba) * 2048ULL + offset;
-        if (std::fseek(isoFile_, static_cast<long>(absOff), SEEK_SET) != 0) return false;
-        return std::fread(dst, 1, len, isoFile_) == len;
+        int64_t absOff = static_cast<int64_t>(static_cast<uint64_t>(it->second.lba) * 2048ULL + offset);
+        if (!sysFileSeek(_isoFile, absOff, SysSeekOrigin::Set)) return false;
+        return sysFileRead(_isoFile, dst, len) == len;
     }
     return false;
 }

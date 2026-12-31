@@ -36,9 +36,9 @@ public:
     bool parse(const uint8_t* data, size_t size);
     bool parse(const std::vector<uint8_t>& buf) { return parse(buf.data(), buf.size()); }
 
-    uint16_t numFrames() const { return numFrames_; }
-    uint8_t fontOverlap() const { return static_cast<uint8_t>((flags_ >> 4) & 0xFu); }
-    const D3GRPalette& palette() const { return palette_; }
+    uint16_t numFrames() const { return _numFrames; }
+    uint8_t fontOverlap() const { return static_cast<uint8_t>((_flags >> 4) & 0xFu); }
+    const D3GRPalette& palette() const { return _palette; }
     D3GRHotspot hotspot(uint16_t frameIdx) const;
 
     // Decode a single frame (cached or on-demand)
@@ -48,12 +48,12 @@ public:
     static bool decompressLZSS(const uint8_t* src, size_t srcLen, uint8_t* dst, size_t dstCap);
 
 private:
-    const uint8_t* raw_ = nullptr;
-    size_t rawSize_ = 0;
-    uint32_t flags_ = 0;
-    uint32_t frameDataOffset_ = 0;
-    uint16_t numFrames_ = 0;
-    std::vector<uint32_t> frameOffsets_;
-    D3GRPalette palette_;
-    std::vector<D3GRHotspot> hotspots_;
+    const uint8_t* _raw = nullptr;
+    size_t _rawSize = 0;
+    uint32_t _flags = 0;
+    uint32_t _frameDataOffset = 0;
+    uint16_t _numFrames = 0;
+    std::vector<uint32_t> _frameOffsets;
+    D3GRPalette _palette;
+    std::vector<D3GRHotspot> _hotspots;
 };
